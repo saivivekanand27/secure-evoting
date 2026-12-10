@@ -1,0 +1,42 @@
+{
+  "name": "secure-evoting",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Secure and Privacy-Aware E-Voting System",
+  "scripts": {
+    "dev": "concurrently -n server,client -c blue,green \"npm run dev:server\" \"npm run dev:client\"",
+    "dev:server": "cd server && npm run dev",
+    "dev:client": "cd client && npm run dev",
+    "dev:face": "cd face-service && set FACE_SERVICE_KEY=development-service-key-at-least-32-characters&& set FACE_LANDMARKER_MODEL=models/face_landmarker.task&& set NODE_ENV=development&& .venv\\Scripts\\python.exe -m uvicorn app.main:app --app-dir . --host 127.0.0.1 --port 8001",
+    "dev:blockchain": "cd blockchain && npm run node",
+    "dev:all": "concurrently -n server,face,client,blockchain -c blue,magenta,green,yellow \"npm run dev:server\" \"npm run dev:face\" \"npm run dev:client\" \"npm run dev:blockchain\"",
+    "build": "npm run build:server && npm run build:client",
+    "build:server": "cd server && npm run build",
+    "build:client": "cd client && npm run build",
+    "test": "npm run test:server && npm run test:client",
+    "test:blockchain": "cd blockchain && npm test",
+    "test:server": "cd server && npm test",
+    "test:client": "cd client && npm test",
+    "lint": "npm run lint:server && npm run lint:client",
+    "lint:server": "cd server && npm run lint",
+    "lint:client": "cd client && npm run lint",
+    "format": "npm run format:server && npm run format:client",
+    "format:server": "cd server && npm run format",
+    "format:client": "cd client && npm run format",
+    "db:migrate": "cd server && npx prisma migrate dev",
+    "db:migrate:deploy": "cd server && npx prisma migrate deploy",
+    "db:seed": "cd server && npx prisma db seed",
+    "db:seed:demo": "cd server && npx tsx prisma/seed-demo.ts",
+    "db:prune:security": "cd server && npm run db:prune:security",
+    "elections:backfill-keys": "cd server && npm run elections:backfill-keys",
+    "simulate:election": "cd server && npm run simulate:election --",
+    "e2e:prepare": "cd server && npx tsx scripts/e2e-prepare.ts",
+    "db:studio": "cd server && npx prisma studio",
+    "chain:deploy": "cd blockchain && npm run deploy:local",
+    "chain:resync": "cd server && npm run chain:resync",
+    "db:generate": "cd server && npx prisma generate"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

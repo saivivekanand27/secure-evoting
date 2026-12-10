@@ -1,0 +1,80 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Environment files
+.env
+.env.local
+.env.test
+.env.production
+
+# Prisma
+server/prisma/migrations/**/migration_lock.toml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+logs/
+
+# Testing
+coverage/
+
+# Candidate photo uploads
+server/uploads/
+
+# Face service artifacts
+face-service/.venv/
+face-service/.spike/
+face-service/models/*.task
+face-service/models/*.tflite
+face-service/**/*.jpg
+face-service/**/*.jpeg
+face-service/**/*.png
+face-service/**/*.webp
+
+# Face service artifacts
+face-service/.venv/
+face-service/.spike/
+face-service/models/*.task
+face-service/models/*.tflite
+face-service/**/*.jpg
+face-service/**/*.jpeg
+face-service/**/*.png
+face-service/**/*.webp
+
+# TypeScript
+*.tsbuildinfo
+
+# Misc
+*.bak
+*.tmp
+
+# Additional environment protection
+.env.*
+!.env.example
+
+# Python cache
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Sensitive keys
+*.pem
+*.key
+
+# Downloaded face recognition models
+client/public/models/*.task

@@ -1,0 +1,11 @@
+numpy==1.26.4
+Pillow==10.2.0
+torch==2.2.2
+torchvision==0.17.2
+facenet-pytorch==2.6.0
+mediapipe==0.10.21
+fastapi==0.115.8
+uvicorn==0.34.0
+python-multipart==0.0.20
+requests==2.32.3
+tqdm==4.67.1

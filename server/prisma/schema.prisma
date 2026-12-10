@@ -1,0 +1,458 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Voter {
+  id           String      @id @default(uuid())
+  fullName     String
+  voterId      String      @unique
+  email        String      @unique
+  passwordHash String
+  status       VoterStatus @default(ACTIVE)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  eligibleElections      ElectionVoter[]
+  faceProfile            FaceProfile?
+  faceChallenges         FaceChallenge[]
+  faceAttempts           FaceAttempt[]           @relation("FaceAttemptVoter")
+  matchedAttempts        FaceAttempt[]           @relation("FaceMatchedVoter")
+  securityEvents         SecurityEvent[]
+  otpChallenges          OtpChallenge[]
+  authGrants             AuthGrant[]
+  riskAssessments        RiskAssessment[]
+  accountBlocks          AccountBlock[]
+  electionParticipations ElectionParticipation[]
+}
+
+enum SecurityEventType {
+  LOGIN_SUCCESS
+  LOGIN_FAILED
+  ADMIN_LOGIN_FAILED
+  FACE_CHALLENGE_REQUESTED
+  FACE_VERIFICATION_PASSED
+  FACE_VERIFICATION_FAILED
+  DUPLICATE_FACE_ATTEMPT
+  OTP_REQUESTED
+  OTP_FAILED
+  OTP_LOCKED
+  OTP_VERIFIED
+  OTP_DELIVERY_FAILED
+  GRANT_ISSUED
+  RISK_ELEVATED
+  ACCOUNT_BLOCKED
+  ACCOUNT_UNBLOCKED
+  SECURITY_ALERT_SENT
+  VOTE_AUTHORIZED
+  VOTE_DUPLICATE_ATTEMPT
+  DUPLICATE_BALLOT_ATTEMPT
+  INVALID_TOKEN_ATTEMPT
+}
+
+enum SecuritySeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+enum OtpStatus {
+  PENDING
+  VERIFIED
+  LOCKED
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum RiskAction {
+  ALLOW
+  STEP_UP
+  BLOCK
+}
+
+enum RiskContext {
+  FACE_CHALLENGE
+  FACE_VERIFY
+  OTP_SEND
+  OTP_VERIFY
+  GRANT
+  ON_DEMAND
+}
+
+enum VoterStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+model AdminUser {
+  id           String   @id @default(uuid())
+  fullName     String
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  createdElections Election[]
+  auditLogs        AdminAuditLog[]
+  addedEligibility ElectionVoter[]
+  electionTallies  ElectionTally[]
+}
+
+enum ElectionStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+model Election {
+  id          String         @id @default(uuid())
+  title       String
+  description String?
+  status      ElectionStatus @default(DRAFT)
+  startTime   DateTime // UTC
+  endTime     DateTime // UTC
+  publishedAt DateTime?
+  closedAt    DateTime?
+  createdById String
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  createdBy      AdminUser               @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  candidates     Candidate[]
+  voters         ElectionVoter[]
+  keys           ElectionKeys?
+  participations ElectionParticipation[]
+  ballots        Ballot[]
+  tally          ElectionTally?
+}
+
+model Candidate {
+  id           String   @id @default(uuid())
+  electionId   String
+  name         String
+  nameKey      String // lowercased trimmed name, for uniqueness check
+  party        String?
+  position     String?
+  bio          String?
+  photoKey     String? // storage key (includes extension), never a URL
+  displayOrder Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  election Election @relation(fields: [electionId], references: [id], onDelete: Cascade)
+
+  @@unique([electionId, nameKey]) // case-insensitive uniqueness per election
+}
+
+model ElectionVoter {
+  electionId String
+  voterId    String
+  addedAt    DateTime @default(now())
+  addedById  String
+
+  election Election  @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  voter    Voter     @relation(fields: [voterId], references: [id], onDelete: Cascade)
+  addedBy  AdminUser @relation(fields: [addedById], references: [id])
+
+  @@id([electionId, voterId])
+  // Supports efficient lookup of all elections a voter is eligible for
+  @@index([voterId])
+}
+
+enum FaceAttemptKind {
+  ENROLLMENT
+  VERIFICATION
+}
+
+enum FaceAttemptOutcome {
+  PASSED
+  NO_FACE
+  MULTIPLE_FACES
+  LOW_QUALITY
+  LIVENESS_FAILED // Legacy outcome retained for historical rows; liveness is deferred.
+  NOT_MATCHED
+  DUPLICATE_FACE
+  SERVICE_ERROR
+}
+
+// Persisted legacy metadata only. New challenges use NONE; movement/liveness is deferred.
+enum FaceChallengeType {
+  NONE
+  BLINK
+  TURN_LEFT
+  TURN_RIGHT
+}
+
+model FaceProfile {
+  id                 String   @id @default(uuid())
+  voterId            String   @unique
+  encryptedTemplates Bytes
+  keyVersion         Int
+  modelName          String
+  modelVersion       String
+  embeddingDim       Int
+  templateCount      Int
+  consentAt          DateTime
+  consentVersion     String
+  enrolledAt         DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  voter Voter @relation(fields: [voterId], references: [id], onDelete: Cascade)
+}
+
+model FaceChallenge {
+  id        String            @id @default(uuid())
+  voterId   String
+  purpose   FaceAttemptKind
+  type      FaceChallengeType // Legacy challenge metadata; new challenges are single-use match-only.
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime          @default(now())
+
+  voter Voter @relation(fields: [voterId], references: [id], onDelete: Cascade)
+
+  // Supports lazy expiry deletion and challenge lookup for a voter.
+  @@index([voterId, createdAt])
+}
+
+model FaceAttempt {
+  id             String             @id @default(uuid())
+  voterId        String
+  kind           FaceAttemptKind
+  outcome        FaceAttemptOutcome
+  similarity     Float?
+  matchedVoterId String?
+  challengeType  FaceChallengeType? // Legacy attempt metadata retained for historical rows.
+  detail         String?
+  expiresAt      DateTime?
+  consumedAt     DateTime?
+  createdAt      DateTime           @default(now())
+
+  voter        Voter         @relation("FaceAttemptVoter", fields: [voterId], references: [id], onDelete: Cascade)
+  matchedVoter Voter?        @relation("FaceMatchedVoter", fields: [matchedVoterId], references: [id], onDelete: SetNull)
+  otpChallenge OtpChallenge?
+  AuthGrant    AuthGrant?
+
+  // Supports voter attempt history.
+  @@index([voterId, createdAt])
+  // Supports admin outcome monitoring and 24-hour dashboard aggregates.
+  @@index([outcome, createdAt])
+}
+
+model SecurityEvent {
+  id        String            @id @default(uuid())
+  voterId   String?
+  type      SecurityEventType
+  severity  SecuritySeverity
+  ipHash    String?
+  metadata  Json?
+  createdAt DateTime          @default(now())
+
+  voter Voter? @relation(fields: [voterId], references: [id], onDelete: SetNull)
+
+  // Per-voter event history and filtering.
+  @@index([voterId, type, createdAt])
+  // Network spraying and network-history queries.
+  @@index([ipHash, type, createdAt])
+  // Global retention and time-range monitoring.
+  @@index([createdAt])
+}
+
+model OtpChallenge {
+  id               String    @id @default(uuid())
+  voterId          String
+  faceAttemptId    String    @unique
+  codeHash         String
+  status           OtpStatus @default(PENDING)
+  expiresAt        DateTime
+  attempts         Int       @default(0)
+  maxAttempts      Int
+  resendCount      Int       @default(0)
+  lastSentAt       DateTime
+  riskLevelAtIssue RiskLevel
+  createdAt        DateTime  @default(now())
+  verifiedAt       DateTime?
+
+  voter       Voter       @relation(fields: [voterId], references: [id], onDelete: Cascade)
+  faceAttempt FaceAttempt @relation(fields: [faceAttemptId], references: [id], onDelete: Cascade)
+  authGrant   AuthGrant?
+
+  @@index([voterId, status, expiresAt])
+}
+
+model AuthGrant {
+  id             String    @id @default(uuid())
+  voterId        String
+  otpChallengeId String    @unique
+  faceAttemptId  String    @unique
+  riskScore      Int
+  riskLevel      RiskLevel
+  issuedAt       DateTime
+  expiresAt      DateTime
+  consumedAt     DateTime?
+
+  voter        Voter        @relation(fields: [voterId], references: [id], onDelete: Cascade)
+  otpChallenge OtpChallenge @relation(fields: [otpChallengeId], references: [id], onDelete: Cascade)
+  faceAttempt  FaceAttempt  @relation(fields: [faceAttemptId], references: [id], onDelete: Cascade)
+
+  @@index([voterId, expiresAt])
+}
+
+model ElectionKeys {
+  electionId               String   @id
+  signingPublicKey         String
+  signingPrivateKeyEnc     Bytes
+  signingPrivateIv         Bytes
+  signingPrivateTag        Bytes
+  encryptionPublicKey      String
+  encryptionPrivateKeyEnc  Bytes
+  encryptionPrivateIv      Bytes
+  encryptionPrivateTag     Bytes
+  keyVersion               Int      @default(1)
+  signingKeyFingerprint    String
+  encryptionKeyFingerprint String
+  createdAt                DateTime @default(now())
+
+  election Election @relation(fields: [electionId], references: [id], onDelete: Cascade)
+}
+
+model ElectionParticipation {
+  electionId         String
+  voterId            String
+  blindedMessageHash String
+  authorizedHour     DateTime
+
+  election Election @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  voter    Voter    @relation(fields: [voterId], references: [id], onDelete: Cascade)
+
+  @@id([electionId, voterId])
+  // Only eligibility and credential-issuance queries use this composite key.
+  @@index([electionId, authorizedHour])
+}
+
+model Ballot {
+  id             String   @id @default(uuid())
+  electionId     String
+  nullifier      String
+  ciphertext     Bytes
+  ciphertextHash String
+  keyVersion     Int
+  castHour       DateTime
+
+  election Election @relation(fields: [electionId], references: [id], onDelete: Cascade)
+
+  @@unique([electionId, nullifier])
+  @@unique([ciphertextHash])
+  // Hash-sorted tally and rate/count queries only; no voter or timestamp ordering.
+  @@index([electionId, castHour])
+}
+
+model ElectionTally {
+  electionId    String   @id
+  results       Json
+  invalidCount  Int
+  totalBallots  Int
+  ballotSetHash String
+  talliedAt     DateTime
+  talliedById   String
+
+  election  Election  @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  talliedBy AdminUser @relation(fields: [talliedById], references: [id], onDelete: Restrict)
+}
+
+model RiskAssessment {
+  id        String      @id @default(uuid())
+  voterId   String
+  context   RiskContext
+  score     Int
+  level     RiskLevel
+  action    RiskAction
+  signals   Json
+  createdAt DateTime    @default(now())
+
+  voter  Voter          @relation(fields: [voterId], references: [id], onDelete: Cascade)
+  blocks AccountBlock[]
+
+  @@index([voterId, context, createdAt])
+  @@index([level, createdAt])
+}
+
+model AccountBlock {
+  id               String    @id @default(uuid())
+  voterId          String
+  reason           String
+  riskAssessmentId String
+  blockedAt        DateTime
+  blockedUntil     DateTime
+  liftedAt         DateTime?
+  liftedById       String?
+  liftNote         String?
+
+  voter          Voter          @relation(fields: [voterId], references: [id], onDelete: Cascade)
+  riskAssessment RiskAssessment @relation(fields: [riskAssessmentId], references: [id], onDelete: Restrict)
+
+  @@index([voterId, blockedUntil, liftedAt])
+}
+
+model AdminAuditLog {
+  id         String   @id @default(uuid())
+  adminId    String
+  action     String // e.g. "election.create", "candidate.delete"
+  entityType String // "Election", "Candidate", "ElectionVoter", "Voter"
+  entityId   String?
+  electionId String? // nullable, no FK — denormalized for efficient filtering
+  metadata   Json? // small, no secrets, no passwords, no PII beyond ids
+  createdAt  DateTime @default(now())
+
+  admin AdminUser @relation(fields: [adminId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([electionId, createdAt])
+}
+
+model ChainAnchorJob {
+  id             String   @id @default(uuid())
+  electionId     String
+  status         String   @default("PENDING")
+  lastError      String?
+  lockedAt       DateTime?
+  lockedBy       String?
+  orderSeed      String?
+  nextAttemptAt  DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  batches ChainAnchorBatch[]
+
+  @@unique([electionId])
+  @@index([status, nextAttemptAt])
+}
+
+model ChainAnchorBatch {
+  id             String   @id @default(uuid())
+  jobId          String
+  electionId     String
+  startIndex     Int
+  ballotCount    Int
+  orderSeed      String
+  transactionHash String?
+  status         String   @default("PENDING")
+  attempts       Int      @default(0)
+  lastError      String?
+  minedAt        DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  job ChainAnchorJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([electionId, startIndex])
+  @@index([electionId, status])
+}

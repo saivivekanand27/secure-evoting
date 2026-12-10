@@ -1,0 +1,7 @@
+{
+  "frame_results": [{"frame_index": 0, "usable": true, "rejection_reason": null, "metrics": {"face_count": 1, "face_size_ratio": 0.42, "sharpness": 120.0, "brightness": 140.0, "yaw": 2.0, "pitch": 1.0, "roll": 0.5}}],
+  "usable_embeddings": [[0.01, -0.02]],
+  "consistency_score": 1.0,
+  "aggregate_issues": [],
+  "model": {"name": "FaceNet", "version": "vggface2-facenet-pytorch-2.6.0", "embedding_dim": 512}
+}

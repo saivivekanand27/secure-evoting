@@ -1,0 +1,29 @@
+services:
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: evoting-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+  postgres:
+    image: postgres:16-alpine
+    container_name: evoting-postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: evoting_user
+      POSTGRES_PASSWORD: evoting_secure_pass_2024
+      POSTGRES_DB: evoting_db
+    volumes:
+      - evoting_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evoting_user -d evoting_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  evoting_pgdata:
+    driver: local
