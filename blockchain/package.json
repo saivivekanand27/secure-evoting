@@ -9,7 +9,7 @@
   "scripts": {
     "node": "hardhat node --hostname 127.0.0.1 --port 8545",
     "compile": "hardhat compile",
-    "deploy:local": "npm run compile && node scripts/deploy.js",
+    "deploy:local": "npm run compile && cd ../server && npm run chain:deploy",
     "test": "npm run compile && node --test test/*.test.mjs",
     "test:integration": "npm test",
     "demo": "npm run compile && node scripts/demo.js"

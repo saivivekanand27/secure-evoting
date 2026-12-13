@@ -51,7 +51,7 @@ Phase 3 is complete. Enrollment and verification use informed consent, server-si
 
 ## Phase 4 - OTP and Risk-Based Authentication
 
-**Status: Complete. Phase 5 implementation has not started.**
+**Status: Complete. Phase 5 and Phase 6 have since been implemented; see their sections below.**
 
 ### Added
 - Persisted OTP challenges bound to one consumed, unexpired face verification.
@@ -63,10 +63,8 @@ Phase 3 is complete. Enrollment and verification use informed consent, server-si
 ### Privacy Boundary
 AuthGrant proves password, face, OTP, and risk completion. It contains no ballot or vote choice and must remain separate from all Phase 5 ballot structures.
 
-### Phase 5 Handoff
-Do not treat authentication as voting authorization. Phase 5 must implement a voting-authorization endpoint that, in one transaction, requires an unexpired, unused AuthGrant for the authenticated voter and atomically sets a new `AuthGrant.consumedAt`; add the field and uniqueness/locking protections before enabling vote issuance. In that transaction, confirm an `ElectionVoter` eligibility row for the requested election and call the existing `resolveElectionStatus` against the transaction's current time; allow voting only when effective status is `ACTIVE`. Keep authorization and ballot issuance idempotent under concurrency.
-
-Add duplicate-vote activity as a new `SignalCollector` signal using only the Phase 5 participation/authorization event source; define its privacy-safe input and window in the Phase 5 risk spec. Do not query or associate ballot content to calculate risk. `AuthGrant` is an authentication record tied to a voter, OTP challenge, and face attempt. It must never have a relation, join key, or foreign key to a ballot, vote choice, anonymous voting token, or receipt.
+### Phase 5 Handoff (implemented)
+Phase 5 added single-use `AuthGrant` consumption, election eligibility and ACTIVE-status checks, and idempotent authorization. Duplicate-vote activity is collected from participation/authorization signals without reading ballot content. `AuthGrant` remains separate from ballots, vote choices, anonymous tokens, and receipts; see the Phase 5 implementation and privacy boundary below.
 
 Phase 5 depends on these Phase 3/4 decisions:
 - Face verification is match-only; liveness is deferred and screen-displayed photos may pass. Server image-quality and matching checks remain authoritative; local browser positioning is guidance only.
@@ -96,8 +94,8 @@ Phase 5 depends on these Phase 3/4 decisions:
 The browser, network, server operator, master-key holder, database administrator, and full infrastructure are still trusted in this academic demonstration. IP/timing correlation, physical row order, malware, lost credentials, coercion resistance, and end-to-end verifiability remain limitations. A future threshold/HSM custody design can reduce master-key trust; Phase 6 anchors full ciphertext bytes in event data and ballot-set hashes without adding voter links.
 
 ### Phase 6 Handoff
-- Only anchor after close; emit each full 384-byte ciphertext, its SHA-256 hash and nullifier in `BallotRecorded` event data. Do not store ciphertext in contract state.
-- Submit ballots in deterministic shuffled batches so retries reproduce the same order and block timestamps do not correlate with individual cast timing.
+- The AnchorWorker may anchor randomized ballot batches while an election is ACTIVE; close and tally finalization remain restricted to CLOSED elections. Emit each full 384-byte ciphertext, its SHA-256 hash and nullifier in `BallotRecorded` event data. Do not store ciphertext in contract state.
+- Generate the initial ballot permutation with `crypto.randomInt` (CSPRNG), persist that permutation before submission, and replay the same stored order after retries so response-loss recovery is safe without making the initial order deterministic.
 - Contract storage is limited to closure/count state, nullifier-used flags, counters and hashes. Do not add voter, grant, participation, choice or IP fields.
 - Hardhat events map to anonymous Ballot rows without any voter link. Integrity verification compares event ciphertext bytes as well as hashes, nullifiers, indexes and linked chain heads against PostgreSQL.
 
@@ -124,17 +122,17 @@ The browser, network, server operator, master-key holder, database administrator
 
 Pinned toolchain: Hardhat `3.24.0`, Solidity `0.8.39` (EVM target `osaka`), ethers `6.17.0`, OpenZeppelin Contracts `5.6.1`. Hardhat 3 was selected for the project's ESM/Node 24 toolchain, Node's built-in test runner, and Windows-compatible HTTP JSON-RPC workflow; rationale and the dev-only Zod audit finding are recorded in `blockchain/README.md`.
 
-The actual contract was compiled, deployed, and called through a separately started Hardhat node at `http://127.0.0.1:8545` (chain ID `31337`). The JSON-RPC integration test passed: `1` passed, `0` failed, `0` skipped. It verified complete event ciphertexts, sequential indexes, nullifier uniqueness, tally anchoring, linked chain heads, block hash/parent hash/timestamp, and the 50-ballot limit. A 50-ballot batch used `2,121,842` gas against a local `60,000,000` block limit (about `3.54%`).
+The JSON-RPC integration tests start their own Hardhat nodes on random loopback ports (chain ID `31337`), deploy the actual contract, and verify complete event ciphertexts, sequential indexes, nullifier uniqueness, tally anchoring, linked chain heads, block hash/parent hash/timestamp, and the 50-ballot limit. The final run passed 15 contract unit tests and 2 RPC integration tests, including fresh-chain restart/resync. A 50-ballot batch used `2,137,877` gas against a local `60,000,000` block limit (about `3.56%`).
 
 | `recordBallots` batch | Measured gas |
 |---:|---:|
-| 1 ballot | 115,577 |
-| 10 ballots | 484,041 |
-| 25 ballots | 1,098,125 |
-| 50 ballots | 2,121,842 |
+| 1 ballot | 120,293 |
+| 10 ballots | 490,836 |
+| 25 ballots | 1,108,385 |
+| 50 ballots | 2,137,877 |
 
-`MAX_BATCH_SIZE` and `ANCHOR_MAX_BATCH_SIZE` remain `50`. Gas values are local Hardhat EDR measurements, not public-chain estimates. The deterministic shuffled order supports safe restart after partial batch/RPC failures; the server verifies the database ballot set against all event fields and payload bytes before tallying, then anchors and verifies the tally hash.
+`MAX_BATCH_SIZE` and `ANCHOR_MAX_BATCH_SIZE` remain `50`. Gas values are local Hardhat EDR measurements, not public-chain estimates. The persisted CSPRNG-generated order supports safe restart after partial batch/RPC failures; the server verifies the database ballot set against all event fields and payload bytes before tallying, then anchors and verifies the tally hash.
 
 Added the authenticated admin blockchain integrity endpoint and Election Detail view. It shows check results plus linked ballot hashes, chain heads, transaction and block metadata; it never sends ciphertext to the browser. `npm run dev:all` starts the local node, and `npm run deploy:local` deploys the ledger over JSON-RPC. Server anchoring remains opt-in: configure the local contract address and Hardhat development key in `server/.env`, enable `BLOCKCHAIN_ENABLED`, then restart the API.
 
-Validation: `npm test` passed with server `103/103` and client `50/50` tests; no skips. `npm run build` and `npm run lint` passed. The face-service suite was not part of this Phase 6 change.
+Phase 6 closure validation on 2026-12-13: server `114/114`, client `50/50`, face-service `6/6`, and Hardhat `17/17` tests passed with no skips. Server/client lint, type checks and builds passed; face-service Ruff and mypy passed. The 50-voter chain simulation issued 50 credentials, cast 40 ballots, rejected 40 duplicate attempts, detected a database ciphertext tamper, and verified integrity after restoration; tally was 20/20. Atomic worker claims, stale-lock recovery, fresh-chain resync, all named tamper checks, and positive/failure finalization transitions are covered.

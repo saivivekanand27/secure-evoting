@@ -132,6 +132,7 @@ model Election {
   participations ElectionParticipation[]
   ballots        Ballot[]
   tally          ElectionTally?
+  chains         ElectionChain[]
 }
 
 model Candidate {
@@ -348,6 +349,7 @@ model Ballot {
   castHour       DateTime
 
   election Election @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  tamperSnapshot ChainTamperSnapshot?
 
   @@unique([electionId, nullifier])
   @@unique([ciphertextHash])
@@ -424,6 +426,7 @@ model ChainAnchorJob {
   status         String   @default("PENDING")
   lastError      String?
   lockedAt       DateTime?
+  claimedAt      DateTime?
   lockedBy       String?
   orderSeed      String?
   nextAttemptAt  DateTime @default(now())
@@ -443,6 +446,9 @@ model ChainAnchorBatch {
   startIndex     Int
   ballotCount    Int
   orderSeed      String
+  ballotHashes   Json?
+  nullifiers     Json?
+  deploymentId   String?
   transactionHash String?
   status         String   @default("PENDING")
   attempts       Int      @default(0)
@@ -451,8 +457,58 @@ model ChainAnchorBatch {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  job ChainAnchorJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  job        ChainAnchorJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  deployment ChainDeployment? @relation(fields: [deploymentId], references: [id], onDelete: Restrict)
 
-  @@unique([electionId, startIndex])
   @@index([electionId, status])
+  @@index([deploymentId, electionId, startIndex])
+  @@unique([deploymentId, electionId, startIndex])
+}
+
+enum ChainDeploymentStatus {
+  PENDING
+  ACTIVE
+  INVALID
+}
+
+model ChainDeployment {
+  id                     String                @id @default(uuid())
+  chainId                Int
+  contractAddress        String
+  deploymentTxHash       String
+  deploymentBlockNumber  Int
+  deploymentBlockHash    String
+  status                 ChainDeploymentStatus @default(ACTIVE)
+  deployedAt             DateTime              @default(now())
+  invalidatedAt          DateTime?
+  createdAt              DateTime              @default(now())
+
+  elections ElectionChain[]
+  batches   ChainAnchorBatch[]
+
+  @@index([chainId, status])
+  @@unique([chainId, contractAddress, deploymentBlockHash])
+}
+
+model ElectionChain {
+  id           String   @id @default(uuid())
+  electionId   String
+  deploymentId String
+  registeredAt DateTime @default(now())
+
+  election   Election        @relation(fields: [electionId], references: [id], onDelete: Cascade)
+  deployment ChainDeployment @relation(fields: [deploymentId], references: [id], onDelete: Restrict)
+
+  @@unique([electionId, deploymentId])
+  @@index([deploymentId])
+}
+
+model ChainTamperSnapshot {
+  id                 String   @id @default(uuid())
+  electionId         String   @unique
+  ballotId           String   @unique
+  originalCiphertext Bytes
+  createdAt          DateTime @default(now())
+
+  ballot Ballot @relation(fields: [ballotId], references: [id], onDelete: Cascade)
 }

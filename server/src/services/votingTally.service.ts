@@ -6,7 +6,11 @@ import { resolveElectionStatus } from '../lib/electionStatus.js';
 import { unsealEncryptionPrivateKey } from '../lib/votingKeys.js';
 import { ConflictError, InvalidTransitionError, NotFoundError } from '../utils/errors.js';
 import { logAdminAction } from './audit.service.js';
-import { sortedBallotSetHash } from '../blockchain/anchorUtils.js';
+import {
+  createRandomAnchorOrder,
+  serializeAnchorOrder,
+  sortedBallotSetHash,
+} from '../blockchain/anchorUtils.js';
 import type { IBlockchainLedger } from '../blockchain/ledgerClient.js';
 import { anchorClosedElectionBallots, getElectionBlockchainView } from './blockchainAnchor.service.js';
 
@@ -37,7 +41,13 @@ export async function getOrTallyElection(
   if (ledger) {
     let job = await prisma.chainAnchorJob.findUnique({ where: { electionId }, select: { orderSeed: true } });
     if (!job?.orderSeed) {
-      const orderSeed = crypto.randomBytes(32).toString('hex');
+      const orderSeed = serializeAnchorOrder(createRandomAnchorOrder(
+        ballots.map((ballot) => ({
+          ciphertextHash: ballot.ciphertextHash,
+          nullifier: ballot.nullifier,
+          ciphertext: Buffer.from(ballot.ciphertext),
+        })),
+      ));
       job = await prisma.chainAnchorJob.upsert({
         where: { electionId },
         create: { electionId, status: 'PENDING', orderSeed },
@@ -123,7 +133,11 @@ export async function getOrTallyElection(
       await ledger.anchorTally(electionId, ballotSetHash);
       const blockchain = await getElectionBlockchainView(electionId, ledger);
       if (blockchain.status !== 'VERIFIED') {
-        throw new ConflictError('Blockchain integrity verification failed');
+        const failures = Object.entries(blockchain.checks)
+          .filter(([, passed]) => !passed)
+          .map(([name]) => name)
+          .join(', ');
+        throw new ConflictError(`Blockchain integrity verification failed: ${failures}`);
       }
     }
     return existing;
@@ -155,7 +169,11 @@ export async function getOrTallyElection(
     await ledger.anchorTally(electionId, ballotSetHash);
     const blockchain = await getElectionBlockchainView(electionId, ledger);
     if (blockchain.status !== 'VERIFIED') {
-      throw new ConflictError('Blockchain integrity verification failed');
+      const failures = Object.entries(blockchain.checks)
+        .filter(([, passed]) => !passed)
+        .map(([name]) => name)
+        .join(', ');
+      throw new ConflictError(`Blockchain integrity verification failed: ${failures}`);
     }
   }
   return tally;

@@ -206,7 +206,7 @@ npm run dev:client
 
 ### Local Blockchain
 
-The local API ledger is opt-in. Start the Hardhat node with `npm run dev:blockchain`, then deploy from another terminal with `cd blockchain && npm run deploy:local`. Set `BLOCKCHAIN_ENABLED=true`, the printed contract address, chain ID `31337`, RPC URL `http://127.0.0.1:8545`, and the matching local Hardhat account private key in `server/.env`, then restart the API. Keep the development private key confined to the local Hardhat chain.
+The local API ledger is opt-in. Start the Hardhat node with `npm run dev:blockchain`, then run `npm run chain:deploy` from the repository root. Deployment identity is recorded in PostgreSQL; the ACTIVE `ChainDeployment` row is authoritative. Configure `BLOCKCHAIN_ENABLED=true`, `CHAIN_RPC_URL=http://127.0.0.1:8545`, `CHAIN_ID=31337`, `RELAYER_PRIVATE_KEY`, and `ANCHOR_MAX_BATCH_SIZE=50`. `CHAIN_CONTRACT_ADDRESS` is a first-run bootstrap only when no ACTIVE deployment exists. After `npm run chain:resync`, the running API reloads the new address from the database without an environment edit or restart. Resync and deploy refuse the verified `evoting_db`; use a separate disposable database and election for restart demos. Keep the development private key confined to the local Hardhat chain.
 
 ### Production Build
 
@@ -421,9 +421,9 @@ Camera access requires HTTPS or `localhost`. If the face service is unavailable,
 | 4 | OTP & Risk-Based Auth | ✅ Complete |
 | 5 | Voting & Anonymous Tokens | ✅ Complete |
 | 6 | Blockchain Integration | ✅ Complete (local opt-in) |
-| 7 | Receipts & Analytics Dashboard | 🔲 Planned |
-| 8 | Comprehensive Testing | 🔲 Planned |
-| 9 | Deployment & Hardening | 🔲 Planned |
+| 7 | Receipts, Results and Analytics | 🔲 Planned |
+| 8 | Dialogflow Assistant | 🔲 Planned |
+| 9 | Full QA, Deployment & Demo | 🔲 Planned |
 
 ---
 

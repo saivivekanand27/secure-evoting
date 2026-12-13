@@ -1,4 +1,10 @@
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import net from 'node:net';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ContractFactory, JsonRpcProvider } from 'ethers';
 import { RSABSSA } from '@cloudflare/blindrsa-ts';
 import { prisma } from '../src/config/database.js';
 import { systemClock } from '../src/lib/clock.js';
@@ -9,9 +15,45 @@ import { getOrTallyElection } from '../src/services/votingTally.service.js';
 import { env } from '../src/config/env.js';
 import { createBlockchainLedger } from '../src/blockchain/ledgerClient.js';
 import { getElectionBlockchainView } from '../src/services/blockchainAnchor.service.js';
+import type { IBlockchainLedger } from '../src/blockchain/ledgerClient.js';
+
+let chainNode: ReturnType<typeof spawn> | undefined;
+let chainProvider: JsonRpcProvider | undefined;
+
+async function reservePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function stopChainNode(): Promise<void> {
+  chainProvider?.destroy();
+  chainProvider = undefined;
+  if (!chainNode || chainNode.exitCode !== null || chainNode.signalCode !== null) return;
+  chainNode.kill();
+  await new Promise<void>((resolve) => {
+    const timeout = setTimeout(resolve, 5_000);
+    chainNode?.once('exit', () => {
+      clearTimeout(timeout);
+      resolve();
+    });
+  });
+  chainNode = undefined;
+}
 
 const voterCountArg = process.argv.find((arg) => arg.startsWith('--voters='));
-const voterCount = voterCountArg ? Number(voterCountArg.split('=')[1]) : 50;
+const voterCountIndex = process.argv.indexOf('--voters');
+const voterCount = voterCountArg
+  ? Number(voterCountArg.slice('--voters='.length))
+  : voterCountIndex >= 0
+    ? Number(process.argv[voterCountIndex + 1])
+    : 50;
 const chainEnabled = process.argv.includes('--chain');
 if (!Number.isInteger(voterCount) || voterCount < 1 || voterCount > 500) {
   throw new Error('--voters must be an integer from 1 to 500');
@@ -21,21 +63,58 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 async function main() {
-  const ledger = chainEnabled
-    ? createBlockchainLedger(
-        env.BLOCKCHAIN_ENABLED === 'true',
-        (env.CHAIN_CONTRACT_ADDRESS ?? env.BLOCKCHAIN_CONTRACT_ADDRESS) &&
-          (env.RELAYER_PRIVATE_KEY ?? env.BLOCKCHAIN_OPERATOR_PRIVATE_KEY)
-          ? {
-              rpcUrl: env.CHAIN_RPC_URL ?? env.BLOCKCHAIN_RPC_URL,
-              chainId: env.CHAIN_ID ?? env.BLOCKCHAIN_CHAIN_ID,
-              contractAddress: env.CHAIN_CONTRACT_ADDRESS ?? env.BLOCKCHAIN_CONTRACT_ADDRESS!,
-              operatorPrivateKey: env.RELAYER_PRIVATE_KEY ?? env.BLOCKCHAIN_OPERATOR_PRIVATE_KEY!,
-              maxBatchSize: env.ANCHOR_MAX_BATCH_SIZE,
-            }
-          : null,
-      )
-    : null;
+  let ledger: IBlockchainLedger | null = null;
+  if (chainEnabled) {
+    const port = await reservePort();
+    chainNode = spawn(
+      process.execPath,
+      [
+        fileURLToPath(new URL('../../blockchain/node_modules/hardhat/dist/src/cli.js', import.meta.url)),
+        'node',
+        '--hostname',
+        '127.0.0.1',
+        '--port',
+        String(port),
+      ],
+      {
+        stdio: 'ignore',
+        windowsHide: true,
+        cwd: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../blockchain'),
+      },
+    );
+    const rpcUrl = `http://127.0.0.1:${port}`;
+    let ready = false;
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (chainNode.exitCode !== null || chainNode.signalCode !== null) {
+        throw new Error('Temporary Hardhat node exited before readiness');
+      }
+      try {
+        chainProvider = new JsonRpcProvider(rpcUrl);
+        await chainProvider.getNetwork();
+        ready = true;
+        break;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    if (!ready || !chainProvider) throw new Error('Temporary Hardhat node did not become ready');
+
+    const artifactPath = fileURLToPath(new URL('../../blockchain/artifacts/contracts/EVoteLedger.sol/EVoteLedger.json', import.meta.url));
+    const artifact = JSON.parse(readFileSync(artifactPath, 'utf8')) as { abi: unknown[]; bytecode: string };
+    const signer = await chainProvider.getSigner(0);
+    const factory = new ContractFactory(artifact.abi, artifact.bytecode, signer);
+    const contract = await factory.deploy();
+    await contract.waitForDeployment();
+    const operatorPrivateKey = env.RELAYER_PRIVATE_KEY ?? env.BLOCKCHAIN_OPERATOR_PRIVATE_KEY;
+    if (!operatorPrivateKey) throw new Error('A relayer private key is required for the chain simulation');
+    ledger = createBlockchainLedger(true, {
+      rpcUrl,
+      chainId: 31337,
+      contractAddress: await contract.getAddress(),
+      operatorPrivateKey,
+      maxBatchSize: env.ANCHOR_MAX_BATCH_SIZE,
+    });
+  }
   const admin = await prisma.adminUser.create({
     data: {
       fullName: 'Simulation Admin',
@@ -177,21 +256,6 @@ async function main() {
     where: { id: election.id },
     data: { status: 'CLOSED', closedAt: new Date() },
   });
-  let tamperCheck = 'skipped';
-  if (ledger) {
-    const firstBallot = await prisma.ballot.findFirst({ where: { electionId: election.id } });
-    if (firstBallot) {
-      const originalCiphertext = Buffer.from(firstBallot.ciphertext);
-      await prisma.ballot.update({
-        where: { id: firstBallot.id },
-        data: { ciphertext: Buffer.concat([Buffer.from([originalCiphertext[0]! ^ 1]), originalCiphertext.subarray(1)]) },
-      });
-      const tampered = await getElectionBlockchainView(election.id, ledger);
-      if (tampered.status !== 'MISMATCH') throw new Error('Tamper check did not detect ciphertext mismatch');
-      tamperCheck = 'MISMATCH detected';
-      await prisma.ballot.update({ where: { id: firstBallot.id }, data: { ciphertext: originalCiphertext } });
-    }
-  }
   const tally = await getOrTallyElection(
     election.id,
     admin.id,
@@ -199,6 +263,27 @@ async function main() {
     ledger ?? undefined,
     env.ANCHOR_MAX_BATCH_SIZE,
   );
+  let tamperCheck = 'skipped';
+  if (ledger) {
+    const firstBallot = await prisma.ballot.findFirst({ where: { electionId: election.id } });
+    if (firstBallot) {
+      const originalCiphertext = Buffer.from(firstBallot.ciphertext);
+      try {
+        await prisma.ballot.update({
+          where: { id: firstBallot.id },
+          data: { ciphertext: Buffer.concat([Buffer.from([originalCiphertext[0]! ^ 1]), originalCiphertext.subarray(1)]) },
+        });
+        const tampered = await getElectionBlockchainView(election.id, ledger);
+        if (tampered.status !== 'MISMATCH') throw new Error('Tamper check did not detect ciphertext mismatch');
+        tamperCheck = 'MISMATCH detected';
+      } finally {
+        await prisma.ballot.update({ where: { id: firstBallot.id }, data: { ciphertext: originalCiphertext } });
+      }
+      const restored = await getElectionBlockchainView(election.id, ledger);
+      if (restored.status !== 'VERIFIED') throw new Error('Blockchain integrity did not recover after restoring the database ballot');
+      tamperCheck += '; restore VERIFIED';
+    }
+  }
   for (const [candidateId, count] of expected) {
     if ((tally.results as Record<string, number>)[candidateId] !== count) {
       throw new Error('Simulation tally mismatch');
@@ -214,10 +299,12 @@ async function main() {
   process.stdout.write(
     `Phase 5 simulation passed: voters=${voterCount} credentialsIssued=${credentialsIssued} ballotsRecorded=${ballotsRecorded} duplicateAttempts=${duplicateAttempts} tamperCheck=${tamperCheck} chain=${ledger ? 'enabled' : 'disabled'} tally=${JSON.stringify(tally.results)}\n`,
   );
+  await stopChainNode();
   await prisma.$disconnect();
 }
 
 main().catch(async (error: unknown) => {
+  await stopChainNode();
   await prisma.$disconnect();
   const message = error instanceof Error ? error.message : 'Unknown simulation error';
   process.stderr.write(`Phase 5 simulation failed: ${message}\n`);

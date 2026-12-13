@@ -13,12 +13,24 @@ const server = app.listen(env.PORT, () => {
 });
 
 const anchorWorkerTimer = setInterval(() => {
-  void processAnchorWorkerOnce(
-    app.locals.blockchainLedger as IBlockchainLedger | null,
-    app.locals.anchorMaxBatchSize as number,
-    systemClock,
-  );
+  void runAnchorWorker('anchor-worker');
 }, 15_000);
+
+void runAnchorWorker('anchor-worker-startup');
+
+async function runAnchorWorker(workerId: string): Promise<void> {
+  try {
+    await processAnchorWorkerOnce(
+      app.locals.blockchainLedger as IBlockchainLedger | null,
+      app.locals.anchorMaxBatchSize as number,
+      systemClock,
+      workerId,
+      env.ANCHOR_CLAIM_TIMEOUT_SECONDS,
+    );
+  } catch (error) {
+    logger.error({ err: error, workerId }, 'Anchor worker pass failed');
+  }
+}
 
 function gracefulShutdown(signal: string): void {
   logger.info(`${signal} received. Shutting down gracefully...`);

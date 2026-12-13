@@ -16,7 +16,8 @@ process.env.OTP_HMAC_SECRET = 'test-otp-hmac-secret-at-least-32-characters';
 process.env.LOW_RISK_GRANT_TTL_MINUTES = '15';
 process.env.RISK_IP_HMAC_SECRET = 'test-risk-ip-hmac-secret-at-least-32-characters';
 process.env.ELECTION_KEY_ENCRYPTION_KEY = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
-process.env.ELECTION_SIGNING_KEY_BITS = '2048';
+process.env.ELECTION_SIGNING_KEY_BITS =
+  process.env.CHAIN_RESYNC_INTEGRATION_TEST === '1' ? '3072' : '2048';
 process.env.VOTE_CAST_RATE_LIMIT_WINDOW_MS = '60000';
 process.env.VOTE_CAST_RATE_LIMIT_MAX = '100';
 
@@ -60,6 +61,11 @@ afterEach(async () => {
     prisma.faceChallenge.deleteMany(),
     prisma.faceProfile.deleteMany(),
     prisma.adminAuditLog.deleteMany(),
+    prisma.chainTamperSnapshot.deleteMany(),
+    prisma.chainAnchorBatch.deleteMany(),
+    prisma.chainAnchorJob.deleteMany(),
+    prisma.electionChain.deleteMany(),
+    prisma.chainDeployment.deleteMany(),
     prisma.electionVoter.deleteMany(),
     prisma.candidate.deleteMany(),
     prisma.election.deleteMany(),

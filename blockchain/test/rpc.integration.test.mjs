@@ -17,45 +17,63 @@ import {
 } from "ethers";
 
 let hardhatProcess;
-let rpcUrl = process.env.BLOCKCHAIN_RPC_URL;
+let rpcUrl;
 const artifactPath = fileURLToPath(new URL("../artifacts/contracts/EVoteLedger.sol/EVoteLedger.json", import.meta.url));
 let provider;
 let ledger;
 
 before(async () => {
-  if (!rpcUrl) {
-    const port = await new Promise((resolve, reject) => {
-      const server = net.createServer();
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", () => {
-        const address = server.address();
-        const selected = typeof address === "object" && address ? address.port : 0;
-        server.close(() => resolve(selected));
-      });
+  const port = await new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      const selected = typeof address === "object" && address ? address.port : 0;
+      server.close(() => resolve(selected));
     });
-    rpcUrl = `http://127.0.0.1:${port}`;
-    hardhatProcess = spawn(
-      process.execPath,
-      [
-        fileURLToPath(new URL("../node_modules/hardhat/dist/src/cli.js", import.meta.url)),
-        "node",
-        "--hostname",
-        "127.0.0.1",
-        "--port",
-        String(port),
-      ],
-      { stdio: "ignore", cwd: path.dirname(fileURLToPath(new URL("../package.json", import.meta.url))) },
-    );
-    for (let attempt = 0; attempt < 100; attempt++) {
-      try {
-        const probe = new JsonRpcProvider(rpcUrl);
-        await probe.getNetwork();
-        probe.destroy();
-        break;
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
+  });
+  rpcUrl = `http://127.0.0.1:${port}`;
+  hardhatProcess = spawn(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../node_modules/hardhat/dist/src/cli.js", import.meta.url)),
+      "node",
+      "--hostname",
+      "127.0.0.1",
+      "--port",
+      String(port),
+    ],
+    {
+      stdio: "ignore",
+      windowsHide: true,
+      cwd: path.dirname(fileURLToPath(new URL("../package.json", import.meta.url))),
+    },
+  );
+  let ready = false;
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (hardhatProcess.exitCode !== null || hardhatProcess.signalCode !== null) {
+      throw new Error("Hardhat node exited before becoming ready");
     }
+    try {
+      const response = await fetch(rpcUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] }),
+      });
+      if (response.ok) {
+        const result = await response.json();
+        if (result.result === "0x7a69") {
+          ready = true;
+          break;
+        }
+      }
+    } catch {
+      // The node may need a short time to bind its randomly assigned port.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (!ready) {
+    throw new Error("Hardhat node did not become ready on its randomly assigned port");
   }
   provider = new JsonRpcProvider(rpcUrl);
   const network = await provider.getNetwork();
@@ -68,9 +86,18 @@ before(async () => {
   await ledger.waitForDeployment();
 });
 
-after(() => {
+after(async () => {
   provider?.destroy();
-  if (hardhatProcess && !hardhatProcess.killed) hardhatProcess.kill();
+  if (hardhatProcess && hardhatProcess.exitCode === null && hardhatProcess.signalCode === null) {
+    hardhatProcess.kill();
+    await new Promise((resolve) => {
+      const timeout = setTimeout(resolve, 5_000);
+      hardhatProcess.once("exit", () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+    });
+  }
 });
 
 test("uses a separate Hardhat JSON-RPC node and measures linked 384-byte ballot batches", async () => {

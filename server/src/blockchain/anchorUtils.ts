@@ -11,9 +11,28 @@ export type AnchorableBallot = {
   ciphertext: Buffer;
 };
 
+const persistedOrderPrefix = 'order-v1:';
+
 export function sortedBallotSetHash(hashes: string[]): string {
   const sorted = [...new Set(hashes)].sort();
   return createHash('sha256').update(JSON.stringify(sorted)).digest('hex');
+}
+
+function sortBallots<T extends AnchorableBallot>(ballots: T[]): T[] {
+  return [...ballots].sort((left, right) => left.ciphertextHash.localeCompare(right.ciphertextHash));
+}
+
+export function createRandomAnchorOrder<T extends AnchorableBallot>(ballots: T[]): T[] {
+  const ordered = sortBallots(ballots);
+  for (let index = ordered.length - 1; index > 0; index--) {
+    const swapIndex = randomInt(index + 1);
+    [ordered[index], ordered[swapIndex]] = [ordered[swapIndex]!, ordered[index]!];
+  }
+  return ordered;
+}
+
+export function serializeAnchorOrder(ballots: AnchorableBallot[]): string {
+  return `${persistedOrderPrefix}${JSON.stringify(ballots.map((ballot) => ballot.ciphertextHash))}`;
 }
 
 export function electionChainId(electionId: string): string {
@@ -34,7 +53,30 @@ export function createAnchorOrder<T extends AnchorableBallot>(
   ballotSetHash: string,
   persistedSeed?: string,
 ): T[] {
-  const ordered = [...ballots].sort((left, right) => left.ciphertextHash.localeCompare(right.ciphertextHash));
+  const ordered = sortBallots(ballots);
+  if (persistedSeed?.startsWith(persistedOrderPrefix)) {
+    let hashes: unknown;
+    try {
+      hashes = JSON.parse(persistedSeed.slice(persistedOrderPrefix.length));
+    } catch {
+      throw new Error('Persisted anchor order is invalid JSON');
+    }
+    if (!Array.isArray(hashes) || hashes.length !== ordered.length) {
+      throw new Error('Persisted anchor order does not match the ballot set');
+    }
+    const byHash = new Map(ordered.map((ballot) => [ballot.ciphertextHash, ballot]));
+    const restored: T[] = [];
+    for (const hash of hashes) {
+      if (typeof hash !== 'string') throw new Error('Persisted anchor order contains an invalid ballot hash');
+      const ballot = byHash.get(hash);
+      if (!ballot) throw new Error('Persisted anchor order does not match the ballot set');
+      restored.push(ballot);
+    }
+    if (new Set(hashes).size !== ordered.length) {
+      throw new Error('Persisted anchor order contains duplicate ballot hashes');
+    }
+    return restored;
+  }
   if (persistedSeed) {
     let counter = 0;
     for (let index = ordered.length - 1; index > 0; index--) {

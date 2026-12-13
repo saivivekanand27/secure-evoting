@@ -20,6 +20,7 @@ contract EVoteLedger is Ownable, AccessControl {
     mapping(bytes32 electionId => mapping(bytes32 nullifier => bool used)) public nullifierUsed;
 
     event ElectionClosed(bytes32 indexed electionId, uint256 expectedBallots);
+    event ElectionFinalized(bytes32 indexed electionId, bytes32 ballotSetHash, bytes32 chainHead);
     event BallotRecorded(
         bytes32 indexed electionId,
         uint256 index,
@@ -143,5 +144,6 @@ contract EVoteLedger is Ownable, AccessControl {
         tallyHash[electionId] = ballotSetHash;
         electionFinalized[electionId] = true;
         emit TallyAnchored(electionId, ballotSetHash, chainHead[electionId]);
+        emit ElectionFinalized(electionId, ballotSetHash, chainHead[electionId]);
     }
 }

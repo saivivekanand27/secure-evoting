@@ -45,13 +45,13 @@ const envSchema = z.object({
   BLOCKCHAIN_ENABLED: z.enum(['true', 'false']).default('false'),
   BLOCKCHAIN_RPC_URL: z.string().url().default('http://127.0.0.1:8545'),
   BLOCKCHAIN_CHAIN_ID: z.coerce.number().int().positive().default(31337),
-  BLOCKCHAIN_CONTRACT_ADDRESS: z.string().regex(/^0x[a-fA-F0-9]{40}$/).optional(),
   BLOCKCHAIN_OPERATOR_PRIVATE_KEY: z.string().regex(/^0x[a-fA-F0-9]{64}$/).optional(),
   CHAIN_RPC_URL: z.string().url().optional(),
   CHAIN_ID: z.coerce.number().int().positive().optional(),
   CHAIN_CONTRACT_ADDRESS: z.string().regex(/^0x[a-fA-F0-9]{40}$/).optional(),
   RELAYER_PRIVATE_KEY: z.string().regex(/^0x[a-fA-F0-9]{64}$/).optional(),
   ANCHOR_MAX_BATCH_SIZE: z.coerce.number().int().positive().max(50).default(50),
+  ANCHOR_CLAIM_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(120),
 }).superRefine((value, ctx) => {
   if (value.NODE_ENV === 'production' && value.BLOCKCHAIN_ENABLED !== 'true') {
     ctx.addIssue({
@@ -73,15 +73,7 @@ const envSchema = z.object({
     }
   }
   if (value.BLOCKCHAIN_ENABLED === 'true') {
-    const contractAddress = value.CHAIN_CONTRACT_ADDRESS ?? value.BLOCKCHAIN_CONTRACT_ADDRESS;
     const relayerKey = value.RELAYER_PRIVATE_KEY ?? value.BLOCKCHAIN_OPERATOR_PRIVATE_KEY;
-    if (!contractAddress) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['BLOCKCHAIN_CONTRACT_ADDRESS'],
-        message: 'BLOCKCHAIN_CONTRACT_ADDRESS is required when blockchain anchoring is enabled',
-      });
-    }
     if (!relayerKey) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

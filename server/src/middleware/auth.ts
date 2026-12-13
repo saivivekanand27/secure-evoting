@@ -1,3 +1,4 @@
+
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
@@ -18,34 +19,60 @@ interface JwtPayload {
   role: 'VOTER' | 'ADMIN';
 }
 
-export function authenticate(req: Request, _res: Response, next: NextFunction): void {
-  const token = req.cookies?.token as string | undefined;
+export function authenticate(
+  req: Request,
+  _res: Response,
+  next: NextFunction
+): void {
+  // Support both cookie-based and Bearer token authentication
+  const authHeader = req.headers.authorization;
+
+  const bearerToken =
+    authHeader?.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : undefined;
+
+  const token = req.cookies?.token || bearerToken;
 
   if (!token) {
-    throw new AuthError('Authentication required');
+    next(new AuthError('Authentication required'));
+    return;
   }
 
   try {
     const decoded = jwt.verify(token, env.JWT_SECRET) as JwtPayload;
+
+    if (!decoded.sub || !['VOTER', 'ADMIN'].includes(decoded.role)) {
+      next(new AuthError('Invalid token payload'));
+      return;
+    }
+
     req.user = {
       id: decoded.sub,
       role: decoded.role,
     };
+
     next();
   } catch {
-    throw new AuthError('Invalid or expired token');
+    next(new AuthError('Invalid or expired token'));
   }
 }
 
 export function requireRole(...roles: Array<'VOTER' | 'ADMIN'>) {
-  return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+  return async (
+    req: Request,
+    _res: Response,
+    next: NextFunction
+  ): Promise<void> => {
     try {
       if (!req.user) {
         throw new AuthError('Authentication required');
       }
 
       if (!roles.includes(req.user.role)) {
-        throw new ForbiddenError('You do not have permission to access this resource');
+        throw new ForbiddenError(
+          'You do not have permission to access this resource'
+        );
       }
 
       // Re-check database to ensure account still exists and is active

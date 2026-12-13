@@ -32,8 +32,9 @@
     "simulate:election": "cd server && npm run simulate:election --",
     "e2e:prepare": "cd server && npx tsx scripts/e2e-prepare.ts",
     "db:studio": "cd server && npx prisma studio",
-    "chain:deploy": "cd blockchain && npm run deploy:local",
-    "chain:resync": "cd server && npm run chain:resync",
+    "chain:deploy": "cd blockchain && npm run compile && cd ../server && npm run chain:deploy",
+    "chain:resync": "cd blockchain && npm run compile && cd ../server && npm run chain:resync",
+    "chain:tamper": "cd server && npm run chain:tamper --",
     "db:generate": "cd server && npx prisma generate"
   },
   "devDependencies": {

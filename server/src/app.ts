@@ -17,7 +17,8 @@ import { HttpFaceServiceClient, type IFaceServiceClient } from './lib/faceServic
 import { SmtpMailer, type IMailer } from './lib/mailer.js';
 import expressRateLimit from 'express-rate-limit';
 import anonymousVotingRoutes from './routes/anonymousVoting.routes.js';
-import { createBlockchainLedger, type IBlockchainLedger } from './blockchain/ledgerClient.js';
+import { createActiveDeploymentLedger, type IBlockchainLedger } from './blockchain/ledgerClient.js';
+import { prisma } from './config/database.js';
 
 export interface AppDependencies {
   clock?: IClock;
@@ -46,18 +47,43 @@ export function createApp(dependencies: AppDependencies = {}) {
     const enabled = env.BLOCKCHAIN_ENABLED === 'true';
     const rpcUrl = env.CHAIN_RPC_URL ?? env.BLOCKCHAIN_RPC_URL;
     const chainId = env.CHAIN_ID ?? env.BLOCKCHAIN_CHAIN_ID;
-    const contractAddress = env.CHAIN_CONTRACT_ADDRESS ?? env.BLOCKCHAIN_CONTRACT_ADDRESS;
     const operatorPrivateKey = env.RELAYER_PRIVATE_KEY ?? env.BLOCKCHAIN_OPERATOR_PRIVATE_KEY;
-    const config = enabled && contractAddress && operatorPrivateKey
+    const config = enabled && operatorPrivateKey
       ? {
           rpcUrl,
           chainId,
-          contractAddress,
+          bootstrapContractAddress: env.CHAIN_CONTRACT_ADDRESS,
           operatorPrivateKey,
           maxBatchSize: env.ANCHOR_MAX_BATCH_SIZE,
         }
       : null;
-    blockchainLedger = createBlockchainLedger(enabled, config);
+    blockchainLedger = createActiveDeploymentLedger(
+      enabled,
+      config,
+      async () => prisma.chainDeployment.findFirst({
+        where: { status: 'ACTIVE' },
+        select: {
+          id: true,
+          chainId: true,
+          contractAddress: true,
+          deploymentBlockNumber: true,
+          deploymentBlockHash: true,
+        },
+      }),
+      async (deployment) => prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('secure-evoting-active-chain-deployment'))`;
+        const active = await tx.chainDeployment.findFirst({ where: { status: 'ACTIVE' } });
+        if (active) return active;
+        return tx.chainDeployment.create({
+          data: {
+            ...deployment,
+            deploymentTxHash: `0x${'0'.repeat(64)}`,
+            status: 'ACTIVE',
+            deployedAt: new Date(),
+          },
+        });
+      }),
+    );
   }
   app.locals.mailer = mailer;
   app.locals.blockchainLedger = blockchainLedger;

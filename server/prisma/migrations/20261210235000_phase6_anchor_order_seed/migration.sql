@@ -1,1 +1,1 @@
-ALTER TABLE "ChainAnchorJob" ADD COLUMN "orderSeed" TEXT;
+ALTER TABLE "ChainAnchorJob" ADD COLUMN IF NOT EXISTS "orderSeed" TEXT;

@@ -166,3 +166,82 @@ test("chainHead matches the TypeScript chain-head formula and ordering sensitivi
   assert.notEqual(onChainHead, ZeroHash);
   assert.notEqual(onChainHead, await ledger.chainHead(electionId("other-election")));
 });
+
+test("finalization succeeds with correct count and hash and emits ElectionFinalized", async () => {
+  const id = electionId("finalize-positive");
+  const item = ballot(8);
+  const tallyHash = sha256(hexlify(Buffer.from("final tally")));
+
+  assert.equal(await ledger.electionRegistered(id), false);
+  await (await ledger.registerElection(id)).wait();
+  assert.equal(await ledger.electionRegistered(id), true);
+  assert.equal(await ledger.electionClosed(id), false);
+  await (await ledger.recordBallots(id, [0], [item.ballotHash], [item.nullifier], [item.ciphertext])).wait();
+  await (await ledger.closeElection(id, 1)).wait();
+  assert.equal(await ledger.electionClosed(id), true);
+  assert.equal(await ledger.expectedBallots(id), 1n);
+  assert.equal(await ledger.ballotsRecorded(id), 1n);
+
+  const tx = await ledger.anchorTally(id, tallyHash);
+  const receipt = await tx.wait();
+  assert.equal(await ledger.electionFinalized(id), true);
+  assert.equal(await ledger.tallyHash(id), tallyHash);
+  const event = receipt.logs.map((log) => ledger.interface.parseLog(log)).find((parsed) => parsed?.name === "ElectionFinalized");
+  assert.ok(event);
+  assert.equal(event.args.electionId, id);
+  assert.equal(event.args.ballotSetHash, tallyHash);
+  assert.equal(event.args.chainHead, await ledger.chainHead(id));
+});
+
+test("finalization rejects wrong count and recording after finalization", async () => {
+  const id = electionId("finalize-wrong-count");
+  await (await ledger.registerElection(id)).wait();
+  await (await ledger.closeElection(id, 2)).wait();
+  await assert.rejects(ledger.anchorTally(id, sha256("0x1234")), /ballots are incomplete/i);
+
+  const idFinalized = electionId("record-after-finalized");
+  const item = ballot(9);
+  await (await ledger.registerElection(idFinalized)).wait();
+  await (await ledger.recordBallots(idFinalized, [0], [item.ballotHash], [item.nullifier], [item.ciphertext])).wait();
+  await (await ledger.closeElection(idFinalized, 1)).wait();
+  await (await ledger.anchorTally(idFinalized, sha256("0x9999"))).wait();
+  await assert.rejects(
+    ledger.recordBallots.staticCall(idFinalized, [1], [item.ballotHash], [item.nullifier], [item.ciphertext]),
+    /election finalized/i,
+  );
+  await assert.rejects(ledger.reRegisterElection(idFinalized), /reregistration locked/i);
+});
+
+test("zero tally hash is rejected and state is visible at every transition", async () => {
+  const id = electionId("transition-state");
+  assert.deepEqual({
+    registered: await ledger.electionRegistered(id),
+    closed: await ledger.electionClosed(id),
+    finalized: await ledger.electionFinalized(id),
+  }, { registered: false, closed: false, finalized: false });
+
+  await (await ledger.registerElection(id)).wait();
+  assert.deepEqual({
+    registered: await ledger.electionRegistered(id),
+    closed: await ledger.electionClosed(id),
+    finalized: await ledger.electionFinalized(id),
+  }, { registered: true, closed: false, finalized: false });
+
+  const item = ballot(10);
+  await (await ledger.recordBallots(id, [0], [item.ballotHash], [item.nullifier], [item.ciphertext])).wait();
+  await assert.rejects(ledger.anchorTally(id, ZeroHash), /election is not closed/i);
+  await (await ledger.closeElection(id, 1)).wait();
+  assert.deepEqual({
+    registered: await ledger.electionRegistered(id),
+    closed: await ledger.electionClosed(id),
+    finalized: await ledger.electionFinalized(id),
+  }, { registered: true, closed: true, finalized: false });
+
+  await assert.rejects(ledger.anchorTally.staticCall(id, ZeroHash), /invalid ballot set hash/i);
+  await (await ledger.anchorTally(id, sha256("0xbeef"))).wait();
+  assert.deepEqual({
+    registered: await ledger.electionRegistered(id),
+    closed: await ledger.electionClosed(id),
+    finalized: await ledger.electionFinalized(id),
+  }, { registered: true, closed: true, finalized: true });
+});

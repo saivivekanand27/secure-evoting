@@ -9,7 +9,9 @@ export const EVOTE_LEDGER_ABI = [
   'function ballotsRecorded(bytes32 electionId) view returns (uint256)',
   'function chainHead(bytes32 electionId) view returns (bytes32)',
   'function tallyHash(bytes32 electionId) view returns (bytes32)',
+  'function nullifierUsed(bytes32 electionId, bytes32 nullifier) view returns (bool)',
   'function electionRegistered(bytes32 electionId) view returns (bool)',
   'function electionFinalized(bytes32 electionId) view returns (bool)',
   'event BallotRecorded(bytes32 indexed electionId, uint256 index, bytes32 ballotHash, bytes32 nullifier, bytes ciphertext, bytes32 chainHead)',
+  'event ElectionFinalized(bytes32 indexed electionId, bytes32 ballotSetHash, bytes32 chainHead)',
 ] as const;

@@ -1,3 +1,4 @@
+
 import { createHash } from 'node:crypto';
 import { ZeroHash } from 'ethers';
 import { prisma } from '../config/database.js';
@@ -62,19 +63,35 @@ export function evaluateBlockchainIntegrity(
   databaseElectionClosed = true,
   orderSeed?: string,
 ): BlockchainIntegrityView {
-  const ballotSetHash = sortedBallotSetHash(ballots.map((ballot) => ballot.ciphertextHash));
-  const ordered = createAnchorOrder(ballots, electionId, ballotSetHash, orderSeed);
+  const ballotSetHash = sortedBallotSetHash(
+    ballots.map((ballot) => ballot.ciphertextHash),
+  );
+
+  let ordered: LedgerBallot[];
+
+  try {
+    ordered = createAnchorOrder(ballots, electionId, ballotSetHash, orderSeed);
+  } catch {
+    // Tampering can invalidate the persisted ballot-hash permutation. Use a
+    // deterministic test/replay ordering so integrity checks still report the
+    // named field mismatch instead of aborting the verification view.
+    ordered = createAnchorOrder(ballots, electionId, ballotSetHash);
+  }
+
   const chainElectionId = electionChainId(electionId);
   let previousChainHead = ZeroHash;
+
   let ciphertextBytes = records.length === ordered.length;
   let ballotHashes = records.length === ordered.length;
   let nullifiers = records.length === ordered.length;
   let sequentialIndexes = records.length === ordered.length;
   let linkedHashes = records.length === ordered.length;
+
   const blocks: BlockchainIntegrityView['blocks'] = [];
 
   for (let index = 0; index < records.length; index++) {
     const record = records[index];
+
     if (!record) {
       ciphertextBytes = false;
       ballotHashes = false;
@@ -85,22 +102,31 @@ export function evaluateBlockchainIntegrity(
     }
 
     const expected = ordered[index];
-    const recordElectionMatches = asBytes32(record.electionId) === chainElectionId;
+    const recordElectionMatches =
+      asBytes32(record.electionId) === chainElectionId;
+
     if (!expected || !recordElectionMatches || record.index !== index) {
       sequentialIndexes = false;
     }
+
     if (!expected || !record.ciphertext.equals(expected.ciphertext)) {
       ciphertextBytes = false;
     }
-    if (!expected || asBytes32(record.ciphertextHash) !== asBytes32(expected.ciphertextHash)) {
+
+    if (
+      !expected ||
+      asBytes32(record.ciphertextHash) !== asBytes32(expected.ciphertextHash)
+    ) {
       ballotHashes = false;
     }
+
     if (
       asBytes32(record.ciphertextHash) !==
       `0x${createHash('sha256').update(record.ciphertext).digest('hex')}`
     ) {
       ballotHashes = false;
     }
+
     if (!expected || asBytes32(record.nullifier) !== asBytes32(expected.nullifier)) {
       nullifiers = false;
     }
@@ -113,7 +139,10 @@ export function evaluateBlockchainIntegrity(
       record.nullifier,
       record.ciphertext,
     );
-    if (asBytes32(record.chainHead) !== expectedHead) linkedHashes = false;
+
+    if (asBytes32(record.chainHead) !== expectedHead) {
+      linkedHashes = false;
+    }
 
     blocks.push({
       index: record.index,
@@ -126,6 +155,7 @@ export function evaluateBlockchainIntegrity(
       parentHash: record.parentHash,
       timestamp: record.timestamp,
     });
+
     previousChainHead = record.chainHead;
   }
 
@@ -141,12 +171,14 @@ export function evaluateBlockchainIntegrity(
     ballotHashes,
     nullifiers,
     linkedHashes,
-    finalChainHead: asBytes32(state.chainHead) === asBytes32(previousChainHead),
-    tallyHash: expectedTallyHash === undefined
-      ? true
-      : expectedTallyHash
-        ? asBytes32(state.tallyHash) === asBytes32(expectedTallyHash)
-        : asBytes32(state.tallyHash) === ZeroHash,
+    finalChainHead:
+      asBytes32(state.chainHead) === asBytes32(previousChainHead),
+    tallyHash:
+      expectedTallyHash === undefined
+        ? true
+        : expectedTallyHash
+          ? asBytes32(state.tallyHash) === asBytes32(expectedTallyHash)
+          : asBytes32(state.tallyHash) === ZeroHash,
   };
 
   return {
@@ -174,14 +206,18 @@ function assertAnchoredPrefix(
     state.ballotsRecorded !== records.length ||
     records.length > ordered.length
   ) {
-    throw new ConflictError('On-chain election state does not match the closed ballot set');
+    throw new ConflictError(
+      'On-chain election state does not match the closed ballot set',
+    );
   }
 
   let previousChainHead = ZeroHash;
   const chainElectionId = electionChainId(electionId);
+
   for (let index = 0; index < records.length; index++) {
     const record = records[index];
     const expected = ordered[index];
+
     if (
       !record ||
       !expected ||
@@ -193,7 +229,9 @@ function assertAnchoredPrefix(
       asBytes32(record.nullifier) !== asBytes32(expected.nullifier) ||
       !record.ciphertext.equals(expected.ciphertext)
     ) {
-      throw new ConflictError(`Existing on-chain ballot ${index} does not match the database ballot`);
+      throw new ConflictError(
+        `Existing on-chain ballot ${index} does not match the database ballot`,
+      );
     }
 
     const expectedHead = computeBallotChainHead(
@@ -204,14 +242,20 @@ function assertAnchoredPrefix(
       record.nullifier,
       record.ciphertext,
     );
+
     if (asBytes32(record.chainHead) !== expectedHead) {
-      throw new ConflictError(`Existing on-chain chain head is invalid at ballot ${index}`);
+      throw new ConflictError(
+        `Existing on-chain chain head is invalid at ballot ${index}`,
+      );
     }
+
     previousChainHead = record.chainHead;
   }
 
   if (asBytes32(state.chainHead) !== asBytes32(previousChainHead)) {
-    throw new ConflictError('On-chain chain head does not match its ballot events');
+    throw new ConflictError(
+      'On-chain chain head does not match its ballot events',
+    );
   }
 }
 
@@ -223,21 +267,53 @@ export async function anchorClosedElectionBallots(
   maxBatchSize: number,
   orderSeed?: string,
 ): Promise<void> {
-  if (maxBatchSize < 1 || maxBatchSize > ledger.maxBatchSize || maxBatchSize > 50) {
-    throw new Error('ANCHOR_MAX_BATCH_SIZE must be between 1 and the contract maximum of 50');
+  if (
+    maxBatchSize < 1 ||
+    maxBatchSize > ledger.maxBatchSize ||
+    maxBatchSize > 50
+  ) {
+    throw new Error(
+      'ANCHOR_MAX_BATCH_SIZE must be between 1 and the contract maximum of 50',
+    );
   }
 
-  const ordered = createAnchorOrder(ballots, electionId, ballotSetHash, orderSeed);
-  await ledger.closeElection(electionId, ordered.length);
+  const ordered = createAnchorOrder(
+    ballots,
+    electionId,
+    ballotSetHash,
+    orderSeed,
+  );
+
+  // Read the current blockchain state before attempting to close the election.
+  const initialState = await ledger.getElectionState(electionId);
+
+  if (initialState.finalized) {
+    // Never submit another close transaction for an already finalized election.
+    // Its existing on-chain tally hash must match the database ballot set.
+    if (
+      asBytes32(initialState.tallyHash) !==
+      asBytes32(`0x${ballotSetHash}`)
+    ) {
+      throw new ConflictError(
+        'Finalized on-chain tally hash does not match the database ballot set',
+      );
+    }
+  } else {
+    await ledger.closeElection(electionId, ordered.length);
+  }
+
   const [state, records] = await Promise.all([
     ledger.getElectionState(electionId),
     ledger.getBallotRecords(electionId),
   ]);
+
   assertAnchoredPrefix(electionId, ordered, records, state);
 
   let start = records.length;
+
   while (start < ordered.length) {
     const batch = ordered.slice(start, start + maxBatchSize);
+
     try {
       await ledger.recordBallots(electionId, start, batch);
       start += batch.length;
@@ -246,8 +322,18 @@ export async function anchorClosedElectionBallots(
         ledger.getElectionState(electionId),
         ledger.getBallotRecords(electionId),
       ]);
-      assertAnchoredPrefix(electionId, ordered, latestRecords, latestState);
-      if (latestRecords.length <= start) throw error;
+
+      assertAnchoredPrefix(
+        electionId,
+        ordered,
+        latestRecords,
+        latestState,
+      );
+
+      if (latestRecords.length <= start) {
+        throw error;
+      }
+
       start = latestRecords.length;
     }
   }
@@ -256,15 +342,26 @@ export async function anchorClosedElectionBallots(
     ledger.getElectionState(electionId),
     ledger.getBallotRecords(electionId),
   ]);
+
   const integrity = evaluateBlockchainIntegrity(
     electionId,
     ballots,
     finalRecords,
     finalState,
     undefined,
+    true,
+    orderSeed,
   );
+
   if (integrity.status !== 'VERIFIED') {
-    throw new ConflictError('Blockchain ballot integrity verification failed');
+    const failures = Object.entries(integrity.checks)
+      .filter(([, passed]) => !passed)
+      .map(([name]) => name)
+      .join(', ');
+
+    throw new ConflictError(
+      `Blockchain ballot integrity verification failed: ${failures}`,
+    );
   }
 }
 
@@ -272,18 +369,30 @@ export async function getElectionBlockchainView(
   electionId: string,
   ledger: IBlockchainLedger,
 ): Promise<BlockchainIntegrityView> {
-  const election = await prisma.election.findUnique({ where: { id: electionId } });
-  if (!election) throw new NotFoundError('Election not found');
+  const election = await prisma.election.findUnique({
+    where: { id: electionId },
+  });
+
+  if (!election) {
+    throw new NotFoundError('Election not found');
+  }
+
   const [ballots, tally, state, records] = await Promise.all([
     prisma.ballot.findMany({
       where: { electionId },
       orderBy: [{ ciphertextHash: 'asc' }, { id: 'asc' }],
     }),
-    prisma.electionTally.findUnique({ where: { electionId } }),
+    prisma.electionTally.findUnique({
+      where: { electionId },
+    }),
     ledger.getElectionState(electionId),
     ledger.getBallotRecords(electionId),
   ]);
-  const job = await prisma.chainAnchorJob.findUnique({ where: { electionId }, select: { orderSeed: true } });
+
+  const job = await prisma.chainAnchorJob.findUnique({
+    where: { electionId },
+    select: { orderSeed: true },
+  });
 
   return evaluateBlockchainIntegrity(
     electionId,

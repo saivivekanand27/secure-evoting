@@ -15,7 +15,9 @@
     "db:prune:security": "tsx prisma/prune-security.ts",
     "elections:backfill-keys": "tsx prisma/backfill-election-keys.ts",
     "simulate:election": "tsx scripts/simulate-election.ts",
-    "chain:resync": "tsx scripts/chain-resync.ts"
+    "chain:deploy": "tsx scripts/chain-deploy.ts",
+    "chain:resync": "tsx scripts/chain-resync.ts",
+    "chain:tamper": "tsx scripts/chain-tamper.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

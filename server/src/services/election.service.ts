@@ -191,6 +191,19 @@ export async function transitionElection(id: string, adminId: string, action: 'p
           encryptionKeyFingerprint: generatedKeys.encryptionKeyFingerprint,
         },
       });
+      if (ledger) {
+        const deployment = await tx.chainDeployment.findFirst({
+          where: { status: 'ACTIVE' },
+          select: { id: true },
+        });
+        if (deployment) {
+          await tx.electionChain.upsert({
+            where: { electionId_deploymentId: { electionId: id, deploymentId: deployment.id } },
+            create: { electionId: id, deploymentId: deployment.id },
+            update: { registeredAt: now },
+          });
+        }
+      }
     } else if (action === 'unpublish') {
       const result = await tx.election.updateMany({
         where: { id, status: 'PUBLISHED', startTime: { gt: now } },
