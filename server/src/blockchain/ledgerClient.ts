@@ -47,6 +47,7 @@ export interface IBlockchainLedger {
   closeElection(electionId: string, expectedBallotCount: number): Promise<void>;
   getElectionState(electionId: string): Promise<LedgerElectionState>;
   getBallotRecords(electionId: string): Promise<LedgerBallotRecord[]>;
+  getFinalizationTransactionHash(electionId: string): Promise<string | null>;
   isNullifierUsed(electionId: string, nullifier: string): Promise<boolean>;
   recordBallots(electionId: string, startIndex: number, ballots: LedgerBallot[]): Promise<string>;
   anchorTally(electionId: string, ballotSetHash: string): Promise<void>;
@@ -223,6 +224,14 @@ class EthersBlockchainLedger implements IBlockchainLedger {
     return records;
   }
 
+  async getFinalizationTransactionHash(electionId: string): Promise<string | null> {
+    await this.verifyNetwork();
+    const filter = this.contract.filters.ElectionFinalized(electionChainId(electionId));
+    const events = await this.contract.queryFilter(filter, 0, 'latest');
+    const latest = events.at(-1);
+    return latest?.transactionHash ?? null;
+  }
+
   async recordBallots(
     electionId: string,
     startIndex: number,
@@ -369,6 +378,8 @@ export function createActiveDeploymentLedger(
     closeElection: (electionId, count) => required((ledger) => ledger.closeElection(electionId, count)),
     getElectionState: (electionId) => required((ledger) => ledger.getElectionState(electionId)),
     getBallotRecords: (electionId) => required((ledger) => ledger.getBallotRecords(electionId)),
+    getFinalizationTransactionHash: (electionId) =>
+      required((ledger) => ledger.getFinalizationTransactionHash(electionId)),
     isNullifierUsed: (electionId, nullifier) =>
       required((ledger) => ledger.isNullifierUsed(electionId, nullifier)),
     recordBallots: (electionId, startIndex, ballots) =>

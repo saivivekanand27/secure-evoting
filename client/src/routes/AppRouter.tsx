@@ -28,6 +28,9 @@ const FaceAttempts = lazy(() => import('@/pages/admin/FaceAttempts'));
 const Authentication = lazy(() => import('@/pages/voter/Authentication'));
 const AdminSecurity = lazy(() => import('@/pages/admin/Security'));
 const Vote = lazy(() => import('@/pages/voter/Vote'));
+const Receipts = lazy(() => import('@/pages/voter/Receipts'));
+const VoterResults = lazy(() => import('@/pages/voter/Results'));
+const VerifyReceipt = lazy(() => import('@/pages/VerifyReceipt'));
 
 function PageLoader() {
   return (
@@ -57,6 +60,8 @@ export function AppRouter() {
         {/* Public routes */}
         <Route element={<PublicLayout />}>
           <Route path="/" element={<Landing />} />
+          <Route path="/verify-receipt" element={<VerifyReceipt />} />
+          <Route path="/verify-receipt/:ballotReference" element={<VerifyReceipt />} />
           <Route
             path="/voter/register"
             element={
@@ -91,6 +96,8 @@ export function AppRouter() {
             <Route path="/voter/elections" element={<ElectionsVoter />} />
             <Route path="/voter/elections/:id" element={<ElectionDetailVoter />} />
             <Route path="/voter/elections/:id/vote" element={<Vote />} />
+            <Route path="/voter/elections/:id/results" element={<VoterResults />} />
+            <Route path="/voter/receipts" element={<Receipts />} />
             <Route path="/voter/face/enroll" element={<FaceEnroll />} />
             <Route path="/voter/face/verify" element={<FaceVerify />} />
             <Route path="/voter/security" element={<FaceSecurity />} />

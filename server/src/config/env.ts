@@ -52,7 +52,27 @@ const envSchema = z.object({
   RELAYER_PRIVATE_KEY: z.string().regex(/^0x[a-fA-F0-9]{64}$/).optional(),
   ANCHOR_MAX_BATCH_SIZE: z.coerce.number().int().positive().max(50).default(50),
   ANCHOR_CLAIM_TIMEOUT_SECONDS: z.coerce.number().int().positive().default(120),
+  ASSISTANT_PROVIDER: z.enum(['local-faq', 'dialogflow']).default('local-faq'),
+  ASSISTANT_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60000),
+  ASSISTANT_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(10),
+  DIALOGFLOW_PROJECT_ID: z.string().min(1).optional(),
+  DIALOGFLOW_CLIENT_EMAIL: z.string().email().optional(),
+  DIALOGFLOW_PRIVATE_KEY: z.string()
+    .regex(/-----BEGIN (?:RSA )?PRIVATE KEY-----[\s\S]+-----END (?:RSA )?PRIVATE KEY-----/)
+    .optional(),
+  DIALOGFLOW_LANGUAGE_CODE: z.string().min(2).default('en'),
 }).superRefine((value, ctx) => {
+  if (value.ASSISTANT_PROVIDER === 'dialogflow') {
+    for (const key of ['DIALOGFLOW_PROJECT_ID', 'DIALOGFLOW_CLIENT_EMAIL', 'DIALOGFLOW_PRIVATE_KEY'] as const) {
+      if (!value[key]) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: `${key} is required when ASSISTANT_PROVIDER=dialogflow`,
+        });
+      }
+    }
+  }
   if (value.NODE_ENV === 'production' && value.BLOCKCHAIN_ENABLED !== 'true') {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,

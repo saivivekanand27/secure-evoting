@@ -3,6 +3,8 @@ import request from 'supertest';
 import { prisma } from '../config/database.js';
 import { createApp } from '../app.js';
 import { generateToken } from '../services/auth.service.js';
+import { getExtendedDashboard } from '../services/adminPhase2.service.js';
+import { systemClock } from '../lib/clock.js';
 
 async function adminCookie() {
   const admin = await prisma.adminUser.create({
@@ -16,6 +18,34 @@ async function adminCookie() {
 }
 
 describe('admin security monitoring', () => {
+  it('feeds suspicious-event and risk KPI cards from database aggregates', async () => {
+    const voter = await prisma.voter.create({
+      data: {
+        fullName: 'Dashboard Risk Voter',
+        voterId: 'DASHBOARD-RISK-001',
+        email: 'dashboard-risk@example.test',
+        passwordHash: 'test-hash',
+      },
+    });
+    await prisma.securityEvent.create({
+      data: { voterId: voter.id, type: 'RISK_ELEVATED', severity: 'WARNING' },
+    });
+    await prisma.riskAssessment.create({
+      data: {
+        voterId: voter.id,
+        context: 'OTP_VERIFY',
+        score: 60,
+        level: 'HIGH',
+        action: 'BLOCK',
+        signals: [],
+      },
+    });
+
+    const dashboard = await getExtendedDashboard(systemClock);
+    expect(dashboard.suspiciousEvents24h).toBe(1);
+    expect(dashboard.riskDistribution24h).toEqual({ LOW: 0, MEDIUM: 0, HIGH: 1 });
+  });
+
   it('lists security events, account blocks, and risk assessments', async () => {
     const cookie = await adminCookie();
     const voter = await prisma.voter.create({

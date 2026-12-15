@@ -68,6 +68,28 @@ describe('Phase 5 anonymity architecture', () => {
     expect(ballot?.fields.map((field) => field.name)).not.toContain('voter');
   });
 
+  it('keeps publication records outside the voter-to-ballot anonymity graph', async () => {
+    const schema = fs.readFileSync(
+      path.resolve(process.cwd(), 'prisma/schema.prisma'),
+      'utf8',
+    );
+    const dmmf = await getDMMF({ datamodel: schema });
+    const graph = new Map<string, Set<string>>();
+
+    for (const model of dmmf.datamodel.models) graph.set(model.name, new Set());
+    for (const model of dmmf.datamodel.models) {
+      for (const field of model.fields.filter((candidate) => candidate.kind === 'object')) {
+        graph.get(model.name)?.add(field.type);
+        graph.get(field.type)?.add(model.name);
+      }
+    }
+
+    expect(hasPathAvoiding(graph, 'ElectionResultPublication', 'Ballot', 'Election')).toBe(false);
+    const publication = dmmf.datamodel.models.find((model) => model.name === 'ElectionResultPublication');
+    expect(publication?.fields.map((field) => field.name)).not.toContain('voterId');
+    expect(publication?.fields.map((field) => field.name)).not.toContain('ballotReference');
+  });
+
   it('keeps ballot and participation timestamps at hour resolution only', async () => {
     const schema = fs.readFileSync(
       path.resolve(process.cwd(), 'prisma/schema.prisma'),
@@ -95,6 +117,9 @@ describe('Phase 5 anonymity architecture', () => {
       'src/services/ballot.service.ts',
       'src/routes/anonymousVoting.routes.ts',
       'src/controllers/anonymousVoting.controller.ts',
+      'src/services/receipt.service.ts',
+      'src/routes/receipt.routes.ts',
+      'src/controllers/receipt.controller.ts',
     ];
 
     for (const file of files) {
@@ -117,6 +142,9 @@ describe('Phase 5 anonymity architecture', () => {
 
     for (const requiredRule of [
       "'src/services/ballot.service.ts'",
+      "'src/services/receipt.service.ts'",
+      "'src/routes/receipt.routes.ts'",
+      "'src/controllers/receipt.controller.ts'",
       "'src/blockchain/*.ts'",
       "'no-restricted-imports'",
       "'**/*auth*'",
@@ -147,6 +175,29 @@ describe('Phase 5 anonymity architecture', () => {
       'app.use(routes)',
     ]) {
       expect(castRoute).toBeLessThan(app.indexOf(middleware));
+    }
+  });
+
+  it('public receipt route is mounted before cookie parsing and request logging', () => {
+    const app = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/app.ts'),
+      'utf8',
+    );
+    const publicRoute = app.indexOf("app.use('/api/receipts'");
+    expect(publicRoute).toBeGreaterThanOrEqual(0);
+    for (const middleware of ['app.use(cookieParser())', 'app.use(httpLogger)', 'app.use(csrfCheck)']) {
+      expect(publicRoute).toBeLessThan(app.indexOf(middleware));
+    }
+  });
+
+  it('receipt verification code never reads identity/IP context or emits logs', () => {
+    for (const file of [
+      'src/services/receipt.service.ts',
+      'src/routes/receipt.routes.ts',
+      'src/controllers/receipt.controller.ts',
+    ]) {
+      const source = fs.readFileSync(path.resolve(process.cwd(), file), 'utf8');
+      expect(source).not.toMatch(/logger|console\.(?:log|info|warn|error)|req\.(?:ip|user|cookies)/);
     }
   });
 

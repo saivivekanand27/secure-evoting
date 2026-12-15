@@ -1,7 +1,8 @@
-import api, { type ApiSuccessResponse } from './api';
+import api, { type ApiErrorResponse, type ApiSuccessResponse } from './api';
 
 export type BallotInfo = {
   electionId: string;
+  title: string;
   effectiveStatus: 'DRAFT' | 'SCHEDULED' | 'ACTIVE' | 'CLOSED';
   eligible: boolean;
   candidates: Array<{
@@ -17,6 +18,53 @@ export type BallotInfo = {
   grantExpiresAt: string | null;
   signingPublicKey: string | null;
   suite: string | null;
+};
+
+export type ReceiptVerification = {
+  status: 'PENDING_ANCHOR' | 'ANCHORED' | 'FINALIZED' | 'MISMATCH';
+  chain: {
+    chainId: number;
+    contractAddress: string;
+    txHash: string;
+    blockNumber: number;
+    blockHash: string;
+    parentHash: string;
+  } | null;
+  checks: {
+    databaseBallot: boolean;
+    batchConfirmed: boolean;
+    chainEvent: 'MATCH' | 'MISSING' | 'UNAVAILABLE';
+    ciphertextMatches: boolean | null;
+    ballotHashMatches: boolean | null;
+    electionFinalized: boolean | null;
+  };
+};
+
+export type ResultPublicationStatus = {
+  electionId: string;
+  ready: boolean;
+  published: boolean;
+  conditions: Array<{ key: string; label: string; passed: boolean }>;
+  unmetConditions: string[];
+  publication: {
+    electionId: string;
+    publishedAt: string;
+    publishedById: string;
+    finalizationTxHash: string;
+    ballotSetHash: string;
+  } | null;
+};
+
+export type PublishedElectionResults = {
+  electionId: string;
+  title: string;
+  candidates: Array<{ candidateId: string; name: string; count: number; percentage: number }>;
+  totalValidBallots: number;
+  turnout: { ballots: number; eligible: number; percentage: number };
+  winner: string;
+  ballotSetHash: string;
+  finalizationTxHash: string;
+  publishedAt: string;
 };
 
 export type VotingStats = {
@@ -100,6 +148,27 @@ export const votingApi = {
     });
     return response.json();
   },
+  verifyReceipt: async (ballotReference: string): Promise<ReceiptVerification> => {
+    const response = await fetch(`/api/receipts/${encodeURIComponent(ballotReference)}/verify`, {
+      method: 'GET',
+      credentials: 'omit',
+      cache: 'no-store',
+    });
+    const payload = await response.json() as ApiSuccessResponse<ReceiptVerification> | ApiErrorResponse;
+    if (!response.ok || !payload.success) {
+      throw new Error('No matching receipt was found, or verification is unavailable.');
+    }
+    return payload.data;
+  },
+  resultStatus: (electionId: string) =>
+    api.get<ApiSuccessResponse<ResultPublicationStatus>>(`/api/admin/elections/${electionId}/results/status`)
+      .then((response) => response.data.data),
+  publishResults: (electionId: string) =>
+    api.post<ApiSuccessResponse<ResultPublicationStatus['publication']>>(`/api/admin/elections/${electionId}/results/publish`, {})
+      .then((response) => response.data.data),
+  voterResults: (electionId: string) =>
+    api.get<ApiSuccessResponse<PublishedElectionResults>>(`/api/voter/elections/${electionId}/results`)
+      .then((response) => response.data.data),
   adminStats: (electionId: string) =>
     api.get<ApiSuccessResponse<VotingStats>>(`/api/admin/elections/${electionId}/voting-stats`)
       .then((response) => response.data.data),

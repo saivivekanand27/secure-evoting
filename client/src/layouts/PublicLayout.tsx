@@ -1,5 +1,6 @@
 import { Outlet } from 'react-router-dom';
 import { Navbar } from '@/components/ui/Navbar';
+import { HelpAssistant } from '@/components/ui/HelpAssistant';
 
 export function PublicLayout() {
   return (
@@ -23,6 +24,7 @@ export function PublicLayout() {
           </div>
         </div>
       </footer>
+      <HelpAssistant />
     </div>
   );
 }

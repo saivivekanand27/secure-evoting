@@ -4,6 +4,7 @@ import { useAuth } from '@/context/AuthContext';
 import { Sidebar, type SidebarItem } from '@/components/ui/Sidebar';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { HelpAssistant } from '@/components/ui/HelpAssistant';
 
 const adminNavItems: SidebarItem[] = [
   {
@@ -80,6 +81,7 @@ export function AdminLayout() {
             <div className="w-6 h-6 rounded bg-highlight-500/20 flex items-center justify-center">
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-highlight-600"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             </div>
+            <HelpAssistant />
             <span className="text-sm font-medium text-slate-700">Admin Panel</span>
           </div>
           <div className="flex-1" />

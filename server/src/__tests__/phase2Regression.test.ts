@@ -200,6 +200,26 @@ describe('Phase 2 election administration regressions', () => {
     expect((await prisma.candidate.findUniqueOrThrow({ where: { id: candidate.id } })).photoKey).toBeNull();
   });
 
+  it('maps Multer file-size errors to a standard 400 validation response', async () => {
+    const admin = await createAdmin();
+    const election = await createDraftElection(admin.id, 'Phase 2 upload size');
+    const candidate = await createCandidate(election.id, admin.id, { name: 'Oversized upload candidate' });
+    const storage = new MemoryStorage();
+
+    const response = await request(createApp({ storage }))
+      .put(`/api/admin/elections/${election.id}/candidates/${candidate.id}/photo`)
+      .set('Cookie', `token=${generateToken(admin.id, 'ADMIN')}`)
+      .attach('photo', Buffer.alloc(2 * 1024 * 1024 + 1), {
+        filename: 'oversized.jpg',
+        contentType: 'image/jpeg',
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.success).toBe(false);
+    expect(response.body.error.message).toBe('Photo must be no larger than 2 MB');
+    expect(storage.size).toBe(0);
+  });
+
   it('serves candidate photos as non-cacheable and changes the validator when bytes change', async () => {
     const admin = await createAdmin();
     const voter = await createVoter();

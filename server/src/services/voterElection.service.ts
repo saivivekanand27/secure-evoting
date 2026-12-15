@@ -30,12 +30,16 @@ export async function getVoterElection(voterId: string, electionId: string, cloc
   const now = clock.now();
   const election = await prisma.election.findFirst({
     where: { id: electionId, NOT: { status: 'DRAFT' }, voters: { some: { voterId } } },
-    include: { candidates: { orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }], select: { id: true, name: true, party: true, position: true, bio: true, photoKey: true, displayOrder: true } } },
+    include: {
+      candidates: { orderBy: [{ displayOrder: 'asc' }, { createdAt: 'asc' }], select: { id: true, name: true, party: true, position: true, bio: true, photoKey: true, displayOrder: true } },
+      resultPublication: { select: { electionId: true } },
+    },
   });
   if (!election) throw new NotFoundError('Election not found');
   const effectiveStatus = resolveElectionStatus(election, now);
   if (effectiveStatus === 'DRAFT') throw new NotFoundError('Election not found');
-  return { ...election, effectiveStatus };
+  const { resultPublication, ...safeElection } = election;
+  return { ...safeElection, effectiveStatus, resultsPublished: Boolean(resultPublication) };
 }
 
 export async function getBallotInfo(voterId: string, electionId: string, clock: IClock) {
@@ -67,6 +71,7 @@ export async function getBallotInfo(voterId: string, electionId: string, clock: 
 
   return {
     electionId,
+    title: election.title,
     effectiveStatus,
     eligible: true,
     candidates: election.candidates,

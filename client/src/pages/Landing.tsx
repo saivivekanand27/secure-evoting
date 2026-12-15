@@ -11,14 +11,14 @@ const steps = [
   { icon: '🛡️', title: 'Risk Assessment', desc: 'AI-powered suspicious activity detection' },
   { icon: '🔑', title: 'Anonymous Token', desc: 'Voting credential separated from identity' },
   { icon: '✅', title: 'Cast Vote', desc: 'Select your candidate with encrypted ballot' },
-  { icon: '⛓️', title: 'Future Blockchain Record', desc: 'Planned tamper-evident anchoring' },
-  { icon: '📄', title: 'Future Receipt', desc: 'Receipt features arrive in a later phase' },
+  { icon: '⛓️', title: 'Blockchain Record', desc: 'Encrypted ballots are anchored for tamper-evident verification' },
+  { icon: '📄', title: 'Device-held Receipt', desc: 'Keep a local receipt and verify its public status' },
 ];
 
 const securityFeatures = [
   { icon: '🔒', title: 'Face Recognition Auth', desc: 'Face matching is one step in voter authentication; it compares camera-captured faces with encrypted enrollment templates.' },
   { icon: '🔐', title: 'End-to-End Encryption', desc: 'Ballots are encrypted before transmission and remain secure throughout the entire voting process.' },
-  { icon: '⛓️', title: 'Future Blockchain Anchoring', desc: 'Blockchain anchoring and public verification are planned for later phases, not enabled in this phase.' },
+  { icon: '⛓️', title: 'Blockchain Anchoring', desc: 'Published elections can anchor encrypted ballot hashes and expose integrity status without revealing choices.' },
   { icon: '🎭', title: 'Anonymous Voting Tokens', desc: 'Your identity is completely separated from your vote, ensuring total ballot secrecy.' },
   { icon: '🛡️', title: 'Risk-Based Authentication', desc: 'Deterministic rule-based risk signals protect authentication with step-up verification and temporary blocks.' },
   { icon: '📋', title: 'Tamper-Evident Records', desc: 'Cryptographic hashes ensure any modification attempt is immediately detectable.' },
@@ -30,9 +30,9 @@ const roadmap = [
   { phase: 3, title: 'Facial Recognition', status: 'complete' as const },
   { phase: 4, title: 'OTP & Risk Engine', status: 'complete' as const },
   { phase: 5, title: 'Voting & Anonymity', status: 'complete' as const },
-  { phase: 6, title: 'Blockchain Integration', status: 'upcoming' as const },
-  { phase: 7, title: 'Receipts & Dashboard', status: 'upcoming' as const },
-  { phase: 8, title: 'Testing & Finalization', status: 'upcoming' as const },
+  { phase: 6, title: 'Blockchain Integration', status: 'complete' as const },
+  { phase: 7, title: 'Receipts, Verified Results & Dashboard', status: 'complete' as const },
+  { phase: 8, title: 'Help Assistant (local FAQ; optional Dialogflow)', status: 'complete' as const },
   { phase: 9, title: 'Deployment', status: 'upcoming' as const },
 ];
 
@@ -87,6 +87,11 @@ export default function Landing() {
                   Learn More
                 </Button>
               </a>
+              <Link to="/verify-receipt">
+                <Button size="lg" variant="outline" className="border-white/30 text-white hover:bg-white/10">
+                  Verify a receipt
+                </Button>
+              </Link>
             </div>
           </div>
         </div>

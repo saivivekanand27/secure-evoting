@@ -17,8 +17,12 @@ import { HttpFaceServiceClient, type IFaceServiceClient } from './lib/faceServic
 import { SmtpMailer, type IMailer } from './lib/mailer.js';
 import expressRateLimit from 'express-rate-limit';
 import anonymousVotingRoutes from './routes/anonymousVoting.routes.js';
+import receiptRoutes from './routes/receipt.routes.js';
 import { createActiveDeploymentLedger, type IBlockchainLedger } from './blockchain/ledgerClient.js';
 import { prisma } from './config/database.js';
+import { createAssistantService } from './assistant/assistantService.js';
+import type { IAssistantService } from './assistant/assistantProvider.js';
+import { createAssistantRouter } from './routes/assistant.routes.js';
 
 export interface AppDependencies {
   clock?: IClock;
@@ -26,6 +30,7 @@ export interface AppDependencies {
   faceClient?: IFaceServiceClient;
   mailer?: IMailer;
   blockchainLedger?: IBlockchainLedger | null;
+  assistantService?: IAssistantService;
 }
 
 export function createApp(dependencies: AppDependencies = {}) {
@@ -121,6 +126,8 @@ const castLimiter = expressRateLimit({
 // The cast route is mounted before cookie parsing, CSRF, request logging, and authenticated routes.
 // It is intentionally anonymous and receives no voter/session context.
 app.use('/api/voting/cast', express.json({ limit: '8kb' }), castLimiter, anonymousVotingRoutes);
+app.use('/api/receipts', receiptRoutes);
+app.use('/api/assistant', createAssistantRouter(dependencies.assistantService ?? createAssistantService()));
 
 // Body parsing with size limit
 app.use(express.json({ limit: '10kb' }));

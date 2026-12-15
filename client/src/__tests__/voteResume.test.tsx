@@ -12,6 +12,7 @@ vi.mock('@/context/AuthContext', () => ({
 
 const ballotInfo: BallotInfo = {
   electionId: 'election-1',
+  title: 'Test Election',
   effectiveStatus: 'ACTIVE',
   eligible: true,
   candidates: [{
@@ -61,6 +62,18 @@ describe('voter ballot submission recovery', () => {
     vi.stubEnv('VITE_ANONYMITY_DELAY_MIN_MS', '0');
     vi.stubEnv('VITE_ANONYMITY_DELAY_MAX_MS', '0');
     vi.spyOn(votingApi, 'ballotInfo').mockResolvedValue(ballotInfo);
+    vi.spyOn(votingApi, 'verifyReceipt').mockResolvedValue({
+      status: 'PENDING_ANCHOR',
+      chain: null,
+      checks: {
+        databaseBallot: true,
+        batchConfirmed: false,
+        chainEvent: 'MISSING',
+        ciphertextMatches: null,
+        ballotHashMatches: null,
+        electionFinalized: null,
+      },
+    });
     const requests: Parameters<typeof votingApi.castAnonymous>[0][] = [];
     type CastResponse = Awaited<ReturnType<typeof votingApi.castAnonymous>>;
     let finishFirstRequest: ((result: CastResponse) => void) | undefined;
@@ -73,7 +86,7 @@ describe('voter ballot submission recovery', () => {
         requests.push(body);
         return Promise.resolve({
           success: false,
-          error: { code: 'ALREADY_CAST', message: 'Already recorded', details: { ballotReference: 'reference-1' } },
+          error: { code: 'ALREADY_CAST', message: 'Already recorded', details: { ballotReference: 'a'.repeat(64) } },
         });
       });
     const authorize = vi.spyOn(votingApi, 'authorize');
@@ -85,15 +98,15 @@ describe('voter ballot submission recovery', () => {
 
     renderVote();
     await submitSelectedBallot();
-    expect(await screen.findByText('Ballot recorded')).toBeInTheDocument();
+    expect(await screen.findByText('Your ballot receipt')).toBeInTheDocument();
     expect(requests).toHaveLength(2);
     expect(requests[1]).toEqual(requests[0]);
     expect(authorize).not.toHaveBeenCalled();
-    expect(localStorage.length).toBe(0);
+    expect(localStorage.length).toBe(1);
 
     finishFirstRequest?.({
       success: false,
-      error: { code: 'ALREADY_CAST', message: 'Already recorded', details: { ballotReference: 'reference-1' } },
+      error: { code: 'ALREADY_CAST', message: 'Already recorded', details: { ballotReference: 'a'.repeat(64) } },
     });
   });
 
@@ -103,6 +116,18 @@ describe('voter ballot submission recovery', () => {
     vi.stubEnv('VITE_ANONYMITY_DELAY_MAX_MS', '20');
     vi.spyOn(Math, 'random').mockReturnValue(0);
     vi.spyOn(votingApi, 'ballotInfo').mockResolvedValue(ballotInfo);
+    vi.spyOn(votingApi, 'verifyReceipt').mockResolvedValue({
+      status: 'PENDING_ANCHOR',
+      chain: null,
+      checks: {
+        databaseBallot: true,
+        batchConfirmed: false,
+        chainEvent: 'MISSING',
+        ciphertextMatches: null,
+        ballotHashMatches: null,
+        electionFinalized: null,
+      },
+    });
     type CastResponse = Awaited<ReturnType<typeof votingApi.castAnonymous>>;
     let finishCast: ((result: CastResponse) => void) | undefined;
     const cast = vi.spyOn(votingApi, 'castAnonymous').mockImplementation(() =>
@@ -120,8 +145,8 @@ describe('voter ballot submission recovery', () => {
     });
     expect(cast).toHaveBeenCalledOnce();
     expect(await screen.findByText('Submitting ballot anonymously')).toBeInTheDocument();
-    act(() => finishCast?.({ success: true, data: { ballotReference: 'reference-2' } }));
+    act(() => finishCast?.({ success: true, data: { ballotReference: 'b'.repeat(64) } }));
     expect(cast).toHaveBeenCalledOnce();
-    expect(await screen.findByText('Ballot recorded')).toBeInTheDocument();
+    expect(await screen.findByText('Your ballot receipt')).toBeInTheDocument();
   });
 });

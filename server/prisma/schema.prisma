@@ -104,6 +104,7 @@ model AdminUser {
   auditLogs        AdminAuditLog[]
   addedEligibility ElectionVoter[]
   electionTallies  ElectionTally[]
+  publishedResults ElectionResultPublication[]
 }
 
 enum ElectionStatus {
@@ -132,6 +133,7 @@ model Election {
   participations ElectionParticipation[]
   ballots        Ballot[]
   tally          ElectionTally?
+  resultPublication ElectionResultPublication?
   chains         ElectionChain[]
 }
 
@@ -368,6 +370,17 @@ model ElectionTally {
 
   election  Election  @relation(fields: [electionId], references: [id], onDelete: Cascade)
   talliedBy AdminUser @relation(fields: [talliedById], references: [id], onDelete: Restrict)
+}
+
+model ElectionResultPublication {
+  electionId         String   @id
+  publishedAt        DateTime @default(now())
+  publishedById      String
+  finalizationTxHash String
+  ballotSetHash      String
+
+  election   Election  @relation(fields: [electionId], references: [id], onDelete: Restrict)
+  publishedBy AdminUser @relation(fields: [publishedById], references: [id], onDelete: Restrict)
 }
 
 model RiskAssessment {

@@ -54,6 +54,7 @@ afterEach(async () => {
     prisma.otpChallenge.deleteMany(),
     prisma.securityEvent.deleteMany(),
     prisma.electionTally.deleteMany(),
+    prisma.electionResultPublication.deleteMany(),
     prisma.ballot.deleteMany(),
     prisma.electionParticipation.deleteMany(),
     prisma.electionKeys.deleteMany(),

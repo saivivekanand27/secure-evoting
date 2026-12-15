@@ -3,6 +3,7 @@ import { prisma } from '../config/database.js';
 import { PAGINATION } from '../config/constants.js';
 import { effectiveStatusWhere } from '../lib/electionStatus.js';
 import type { IClock } from '../lib/clock.js';
+import type { IBlockchainLedger } from '../blockchain/ledgerClient.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 import { logAdminAction } from './audit.service.js';
 
@@ -82,9 +83,10 @@ export async function listAuditLogs(input: { entityType?: string; entityId?: str
   return { items, pagination: { page: input.page, pageSize: input.pageSize, total, totalPages: Math.ceil(total / input.pageSize) } };
 }
 
-export async function getExtendedDashboard(clock: IClock) {
+export async function getExtendedDashboard(clock: IClock, ledger: IBlockchainLedger | null = null) {
   const now = clock.now();
-  const [totalVoters, activeVoters, suspendedVoters, draft, scheduled, active, closed, totalEligibility, enrolledCount, verificationPassed24h, verificationFailed24h, credentialsIssued, ballotsRecorded, talliesStored] = await Promise.all([
+  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const [totalVoters, activeVoters, suspendedVoters, draft, scheduled, active, closed, totalEligibility, enrolledCount, verificationPassed24h, verificationFailed24h, credentialsIssued, ballotsRecorded, talliesStored, anchoredBatchAggregate, suspiciousEvents24h, riskGroups] = await Promise.all([
     prisma.voter.count(),
     prisma.voter.count({ where: { status: 'ACTIVE' } }),
     prisma.voter.count({ where: { status: 'SUSPENDED' } }),
@@ -99,8 +101,63 @@ export async function getExtendedDashboard(clock: IClock) {
     prisma.electionParticipation.count(),
     prisma.ballot.count(),
     prisma.electionTally.count(),
+    prisma.chainAnchorBatch.aggregate({
+      where: { status: { in: ['MINED', 'CONFIRMED'] } },
+      _sum: { ballotCount: true },
+    }),
+    prisma.securityEvent.count({
+      where: { severity: { in: ['WARNING', 'CRITICAL'] }, createdAt: { gte: since } },
+    }),
+    prisma.riskAssessment.groupBy({
+      by: ['level'],
+      where: { createdAt: { gte: since } },
+      _count: { level: true },
+    }),
   ]);
-  return { totalVoters, activeVoters, suspendedVoters, elections: { draft, scheduled, active, closed }, totalEligibilityAssignments: totalEligibility, faceEnrolled: enrolledCount, faceEnrollmentCoverage: totalVoters === 0 ? 0 : enrolledCount / totalVoters, faceVerificationPassed24h: verificationPassed24h, faceVerificationFailed24h: verificationFailed24h, credentialsIssued, ballotsRecorded, talliesStored };
+  let chainConnected = false;
+  if (ledger) {
+    try {
+      await ledger.getChainStatus();
+      chainConnected = true;
+    } catch {
+      chainConnected = false;
+    }
+  }
+  const anchoredBallots = anchoredBatchAggregate._sum.ballotCount ?? 0;
+  const riskDistribution24h: Record<string, number> = { LOW: 0, MEDIUM: 0, HIGH: 0 };
+  for (const row of riskGroups) riskDistribution24h[row.level] = row._count.level;
+  return {
+    totalVoters,
+    activeVoters,
+    suspendedVoters,
+    elections: { draft, scheduled, active, closed },
+    totalEligibilityAssignments: totalEligibility,
+    faceEnrolled: enrolledCount,
+    faceEnrollmentCoverage: totalVoters === 0 ? 0 : enrolledCount / totalVoters,
+    faceVerificationPassed24h: verificationPassed24h,
+    faceVerificationFailed24h: verificationFailed24h,
+    failedLogins24h: await prisma.securityEvent.count({
+      where: { type: { in: ['LOGIN_FAILED', 'ADMIN_LOGIN_FAILED'] }, createdAt: { gte: new Date(now.getTime() - 24 * 60 * 60_000) } },
+    }),
+    failedFace24h: verificationFailed24h,
+    failedOtp24h: await prisma.securityEvent.count({
+      where: { type: { in: ['OTP_FAILED', 'OTP_LOCKED'] }, createdAt: { gte: new Date(now.getTime() - 24 * 60 * 60_000) } },
+    }),
+    suspiciousEvents24h,
+    riskDistribution24h,
+    activeBlocks: await prisma.accountBlock.count({ where: { liftedAt: null, blockedUntil: { gt: now } } }),
+    credentialsIssued,
+    ballotsRecorded,
+    turnout: {
+      ballots: ballotsRecorded,
+      eligible: totalEligibility,
+      percentage: totalEligibility === 0 ? 0 : ballotsRecorded / totalEligibility * 100,
+    },
+    anchoredBallots,
+    pendingBallots: Math.max(0, ballotsRecorded - anchoredBallots),
+    chainConnected,
+    talliesStored,
+  };
 }
 
 export function validatePage(page: number, pageSize: number) {

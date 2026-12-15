@@ -1,7 +1,7 @@
 import api, { type ApiSuccessResponse } from './api';
 
 export type EffectiveStatus = 'DRAFT' | 'SCHEDULED' | 'ACTIVE' | 'CLOSED';
-export interface Election { id: string; title: string; description?: string; status: 'DRAFT' | 'PUBLISHED' | 'CLOSED'; startTime: string; endTime: string; effectiveStatus: EffectiveStatus; candidateCount: number; eligibleVoterCount: number }
+export interface Election { id: string; title: string; description?: string; status: 'DRAFT' | 'PUBLISHED' | 'CLOSED'; startTime: string; endTime: string; effectiveStatus: EffectiveStatus; candidateCount: number; eligibleVoterCount: number; resultsPublished?: boolean }
 export interface Candidate { id: string; electionId: string; name: string; party?: string; position?: string; bio?: string; photoKey?: string; displayOrder: number }
 export interface Voter { id: string; fullName: string; voterId: string; email: string; status: 'ACTIVE' | 'SUSPENDED'; createdAt: string; faceEnrolled?: boolean; blockedUntil?: string | null; credentialIssued?: boolean }
 export interface Pagination { page: number; pageSize: number; total: number; totalPages: number }
@@ -45,6 +45,6 @@ export const phase2Api = {
   audit: (params: Record<string, unknown>) => get<{ items: Array<{ id: string; action: string; entityType: string; entityId?: string; electionId?: string; metadata?: unknown; createdAt: string; admin: { fullName: string } }>; pagination: Pagination }>('/api/admin/audit-logs', params),
   voterElections: {
     list: () => get<Election[]>('/api/voter/elections'),
-    get: (id: string) => get<Election & { candidates: Candidate[] }>(`/api/voter/elections/${id}`),
+    get: (id: string) => get<Election & { candidates: Candidate[]; resultsPublished: boolean }>(`/api/voter/elections/${id}`),
   },
 };

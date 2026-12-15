@@ -1,8 +1,166 @@
 # Secure E-Voting System
 
+## Quick start (Windows, no Docker)
+
+This walkthrough uses a separate local database named `evoting_demo_db`. Do not point it at
+the verified `evoting_db`. The root `npm run dev:all` script starts the API, client, face
+service, and local Hardhat node together; after they are running, deploy the ledger from a
+second terminal. The running API reads the new ACTIVE deployment from PostgreSQL.
+
+### Prerequisites
+
+- Git, Node.js 22 or newer, and npm
+- PostgreSQL 16 running locally
+- Python 3.11
+- The Windows x64 Mailpit binary from [Mailpit Releases](https://github.com/axllent/mailpit/releases/latest)
+- A webcam for face enrollment and verification
+
+### Clone and install
+
+In PowerShell, replace `OWNER/REPOSITORY` with this project's GitHub location:
+
+```powershell
+git clone https://github.com/OWNER/REPOSITORY.git secure-evoting
+Set-Location secure-evoting
+npm ci
+Push-Location server; npm ci; Pop-Location
+Push-Location client; npm ci; Pop-Location
+Push-Location blockchain; npm ci; Pop-Location
+
+py -3.11 -m venv face-service\.venv
+.\face-service\.venv\Scripts\python.exe -m pip install --upgrade pip setuptools wheel
+.\face-service\.venv\Scripts\python.exe -m pip install numpy==1.26.4 pillow==10.2.0 torch==2.2.2 torchvision==0.17.2
+.\face-service\.venv\Scripts\python.exe -m pip install --no-deps facenet-pytorch==2.6.0
+.\face-service\.venv\Scripts\python.exe -m pip install requests==2.32.3 tqdm==4.67.1
+.\face-service\.venv\Scripts\python.exe -m pip install mediapipe==0.10.21 fastapi==0.115.8 uvicorn==0.34.0 python-multipart==0.0.20 pytest==8.3.5 ruff==0.9.7 mypy==1.15.0
+
+.\face-service\.venv\Scripts\python.exe face-service\scripts\download_models.py --output face-service\models\face_landmarker.task
+.\face-service\.venv\Scripts\python.exe face-service\scripts\download_models.py --output client\public\models\face_landmarker.task
+```
+
+The model download script checks the expected SHA-256. These model files are local,
+git-ignored assets; do not add them to a commit.
+
+### Create a disposable PostgreSQL database
+
+Start the PostgreSQL Windows service, then open SQL Shell (`psql`) as a PostgreSQL
+administrator and run:
+
+```sql
+CREATE ROLE evoting_user LOGIN PASSWORD 'evoting_local_only';
+CREATE DATABASE evoting_demo_db OWNER evoting_user;
+```
+
+If `evoting_user` already exists, choose a different local role name in both SQL statements
+and in `server\.env`. The database URL must use the same role and password. Do not
+substitute `evoting_db`.
+
+### Configure the environment files
+
+Create ignored local files from the examples:
+
+```powershell
+Copy-Item server\.env.example server\.env
+Copy-Item client\.env.example client\.env
+Copy-Item face-service\.env.example face-service\.env
+```
+
+Edit `server\.env` for this demo:
+
+```dotenv
+DATABASE_URL=postgresql://evoting_user:evoting_local_only@127.0.0.1:5432/evoting_demo_db?schema=public
+CLIENT_URL=http://localhost:5173
+NODE_ENV=development
+BLOCKCHAIN_ENABLED=true
+CHAIN_RPC_URL=http://127.0.0.1:8545
+CHAIN_ID=31337
+ANCHOR_MAX_BATCH_SIZE=50
+SMTP_HOST=127.0.0.1
+SMTP_PORT=1025
+SMTP_SECURE=false
+SMTP_USER=
+SMTP_PASS=
+```
+
+Keep the other non-secret local defaults in the example. Replace `JWT_SECRET` with a
+generated value and generate separate values for `FACE_DATA_ENCRYPTION_KEY`,
+`ELECTION_KEY_ENCRYPTION_KEY`, `OTP_HMAC_SECRET`, and `RISK_IP_HMAC_SECRET`. Run this
+command once per value and paste each output into its corresponding line:
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+```
+
+The four encryption/HMAC keys require 32 random bytes; base64 output is the expected format.
+The same command gives a sufficiently long random `JWT_SECRET`. For this local-only
+`dev:all` script, `FACE_SERVICE_KEY` must match the development value set by `dev:face`
+(`development-service-key-at-least-32-characters`). It is a public local development
+setting, not a production credential. The face service does not load its `.env` file when
+started by `dev:all`; that npm script supplies the model path, service key, and development
+mode itself.
+
+Set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_FULL_NAME` in `server\.env` to the local
+administrator credentials you want. Choose a unique demo password; the example value is
+only a placeholder. Set `RELAYER_PRIVATE_KEY` after starting the local Hardhat node: copy
+Account #0's development key from the node's startup output. This deterministic key is
+public and must only be used with this local chain. Do not use any real wallet key.
+
+The client example's `VITE_ANONYMITY_DELAY_MIN_MS` and
+`VITE_ANONYMITY_DELAY_MAX_MS` are local presentation delays, not secrets. Keep the assistant
+at `ASSISTANT_PROVIDER=local-faq`; Dialogflow credentials are not needed for this demo.
+
+### Start Mailpit, migrate, seed, and run
+
+Extract the Mailpit Windows x64 release somewhere outside the repository. In its own
+PowerShell window, run `.\mailpit.exe --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025`.
+This binds the SMTP and web UI listeners to loopback; open `http://localhost:8025` to see
+OTP emails.
+
+Run the migrations and seed the admin using the root scripts (which use the configured
+`server\.env`):
+
+```powershell
+npm run db:migrate:deploy
+npm run db:seed
+```
+
+If you still need to obtain the local Hardhat development key, start `npm run dev:blockchain`
+once, copy Account #0's displayed key into `RELAYER_PRIVATE_KEY`, then stop that node with
+Ctrl+C. Start all four development services with the existing one-command script:
+
+```powershell
+npm run dev:all
+```
+
+After the Hardhat node reports that it is listening on port 8545, open a second terminal in
+the repository and deploy/register the contract:
+
+```powershell
+npm run chain:deploy
+```
+
+The API may be running before the contract is deployed; it reloads the ACTIVE deployment
+from the database after this command, so no `.env` address edit or API restart is needed.
+`npm run dev:all` starts its own node: do not start a separate node on port 8545 at the same
+time. The expected local URLs are the client at `http://localhost:5173`, API at
+`http://localhost:5000`, face service at `http://127.0.0.1:8001`, and Mailpit at
+`http://localhost:8025`.
+
+For the strict **node → deploy → app** order, use separate PowerShell terminals instead:
+start `npm run dev:blockchain` and leave it running, run `npm run chain:deploy` in another
+terminal, then start `npm run dev` and `npm run dev:face` in their own terminals. Do not run
+`npm run dev:all` in this mode because it starts a second Hardhat node. The one-command
+alternative is `npm run dev:all` first, followed by `npm run chain:deploy` once its node is
+ready; the API reloads the recorded deployment.
+
+Before presenting, use the seeded admin to create a DRAFT election with at least two
+candidates. During the demo, add the newly registered voter with **Add all active**, publish
+the election, and select **Open now**. For the click-by-click run sheet, see
+[docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).
+
 A secure and privacy-aware electronic voting platform combining facial recognition, blockchain verification, and anonymous voting tokens to deliver elections you can trust.
 
-> **Phases 1–6** are implemented. Phase 6's local blockchain anchoring remains opt-in and requires a local ledger deployment; see [Local Blockchain](#local-blockchain).
+> **Phases 1–8** are implemented. Blockchain anchoring remains opt-in and requires a local ledger deployment; see [Local Blockchain](#local-blockchain). Phase 9 (deployment) is planned.
 
 ---
 
@@ -12,13 +170,15 @@ A secure and privacy-aware electronic voting platform combining facial recogniti
 - [Tech Stack](#tech-stack)
 - [Project Structure](#project-structure)
 - [Prerequisites](#prerequisites)
-- [Quick Start](#quick-start)
+- [Quick start (Windows, no Docker)](#quick-start-windows-no-docker)
+- [Demo script](docs/DEMO_SCRIPT.md)
 - [Environment Variables](#environment-variables)
 - [Database Setup](#database-setup)
 - [Running the Application](#running-the-application)
 - [Testing](#testing)
 - [API Endpoints](#api-endpoints)
 - [Security Implementation](#security-implementation)
+- [Help Assistant (Phase 8)](#help-assistant-phase-8)
 - [Roadmap](#roadmap)
 
 ---
@@ -97,39 +257,16 @@ secure-evoting/
 
 ## Prerequisites
 
-- **Node.js** ≥ 18.x for the web app; ≥ 22 for the blockchain package
-- **npm** ≥ 9.x
-- **PostgreSQL** 16.x — via Docker (recommended) or local installation
+- Git, Node.js 22 or newer, npm, PostgreSQL 16, Python 3.11, and a webcam.
+- For the no-Docker Windows setup, use the [Quick start at the top](#quick-start-windows-no-docker).
 
 ---
 
 ## Quick Start
 
-```bash
-# 1. Clone and install
-git clone <repository-url>
-cd secure-evoting
-npm install
-cd server && npm install && cd ..
-cd client && npm install && cd ..
-cd blockchain && npm install && cd ..
-
-# 2. Environment
-cp server/.env.example server/.env
-# Edit server/.env with your database credentials and a strong JWT_SECRET
-
-# 3. Database (Docker)
-docker-compose up -d
-
-# 4. Migrate and seed
-npm run db:migrate
-npm run db:seed
-
-# 5. Run
-npm run dev
-```
-
-The server runs on `http://localhost:5000` and the client on `http://localhost:5173`.
+Follow the complete no-Docker Windows sequence at the top of this README. It uses
+`npm run db:migrate:deploy`, `npm run db:seed`, `npm run dev:all`, and
+`npm run chain:deploy`.
 
 ---
 
@@ -151,6 +288,13 @@ The server runs on `http://localhost:5000` and the client on `http://localhost:5
 | `RATE_LIMIT_WINDOW_MS` | | `900000` | Rate limit window (15 min) |
 | `RATE_LIMIT_GLOBAL_MAX` | | `500` | Global max requests per window |
 | `RATE_LIMIT_AUTH_MAX` | | `20` | Auth endpoint max per window |
+| `ASSISTANT_PROVIDER` | | `local-faq` | `local-faq` (default) or `dialogflow` |
+| `ASSISTANT_RATE_LIMIT_WINDOW_MS` | | `60000` | Public assistant rate-limit window |
+| `ASSISTANT_RATE_LIMIT_MAX` | | `10` | Assistant requests per IP per window |
+| `DIALOGFLOW_PROJECT_ID` | Dialogflow only | — | Google Cloud project ID |
+| `DIALOGFLOW_CLIENT_EMAIL` | Dialogflow only | — | Service-account email; server-side only |
+| `DIALOGFLOW_PRIVATE_KEY` | Dialogflow only | — | Service-account private key; server-side only |
+| `DIALOGFLOW_LANGUAGE_CODE` | | `en` | Dialogflow ES language code |
 
 ### Seed only (not required for server boot)
 
@@ -159,6 +303,44 @@ The server runs on `http://localhost:5000` and the client on `http://localhost:5
 | `ADMIN_EMAIL` | Admin account email |
 | `ADMIN_PASSWORD` | Admin account password (min 8 chars) |
 | `ADMIN_FULL_NAME` | Admin display name |
+
+### Complete local-demo environment checklist
+
+The examples are [server/.env.example](server/.env.example),
+[client/.env.example](client/.env.example), and
+[face-service/.env.example](face-service/.env.example). They contain placeholders and
+local-development values, not production credentials. For the demo, set these server
+variables: `DATABASE_URL`, `JWT_SECRET`, `CLIENT_URL`, `FACE_SERVICE_KEY`,
+`FACE_DATA_ENCRYPTION_KEY`, `OTP_HMAC_SECRET`, `RISK_IP_HMAC_SECRET`,
+`ELECTION_KEY_ENCRYPTION_KEY`, `BLOCKCHAIN_ENABLED`, `CHAIN_RPC_URL`, `CHAIN_ID`,
+`RELAYER_PRIVATE_KEY`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_FULL_NAME`.
+
+The mail variables for local Mailpit are `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`,
+`SMTP_USER`, and `SMTP_PASS`. Set them to `127.0.0.1`, `1025`, `false`, blank, and blank
+respectively. The Quick Start gives the database URL, chain values, and instructions to
+generate the cryptographic values. For all other settings, keep the local defaults in
+`server/.env.example`:
+
+| Group | Variables and local defaults |
+|---|---|
+| Server/session | `JWT_EXPIRES_IN=24h`, `PORT=5000`, `NODE_ENV=development`, `COOKIE_DOMAIN=localhost` |
+| Request limits | `RATE_LIMIT_WINDOW_MS=900000`, `RATE_LIMIT_GLOBAL_MAX=500`, `RATE_LIMIT_AUTH_MAX=20` |
+| Storage | `STORAGE_DIR=uploads` |
+| Face service | `FACE_SERVICE_URL=http://127.0.0.1:8001`, `FACE_SERVICE_TIMEOUT_MS=30000`, `FACE_MATCH_THRESHOLD=0.82`, `FACE_DUPLICATE_THRESHOLD=0.92`, `FACE_CHALLENGE_TTL_SECONDS=180`, `FACE_VERIFICATION_TTL_MINUTES=10`, `FACE_ENROLL_MIN_USABLE_FRAMES=5`, `FACE_VERIFY_MIN_USABLE_FRAMES=3` |
+| OTP and risk | `LOW_RISK_GRANT_TTL_MINUTES=15`, `SECURITY_EVENT_RETENTION_DAYS=90`, `TRUST_PROXY=loopback` |
+| Mail | `MAIL_FROM=Secure E-Voting <no-reply@secure-vote.local>`, `SMTP_TIMEOUT_MS=10000` |
+| Voting | `ELECTION_SIGNING_KEY_BITS=3072`, `VOTE_CAST_RATE_LIMIT_WINDOW_MS=60000`, `VOTE_CAST_RATE_LIMIT_MAX=10` |
+| Blockchain | `ANCHOR_MAX_BATCH_SIZE=50`, `ANCHOR_CLAIM_TIMEOUT_SECONDS=120`; do not set `CHAIN_CONTRACT_ADDRESS` for a fresh deployment |
+| Assistant | `ASSISTANT_PROVIDER=local-faq`, `ASSISTANT_RATE_LIMIT_WINDOW_MS=60000`, `ASSISTANT_RATE_LIMIT_MAX=10`, `DIALOGFLOW_LANGUAGE_CODE=en` |
+
+`DEMO_PASSWORD` is optional and can remain blank. The demo seeder generates one when it is
+not set. `DIALOGFLOW_PROJECT_ID`, `DIALOGFLOW_CLIENT_EMAIL`, and `DIALOGFLOW_PRIVATE_KEY`
+are only needed when the optional Dialogflow provider is enabled; leave them unset for the
+local FAQ. The face service example contains `FACE_SERVICE_KEY`,
+`FACE_LANDMARKER_MODEL=models/face_landmarker.task`,
+`FACE_CONSISTENCY_THRESHOLD=0.65`, and `NODE_ENV=development`; the root `dev:face` script
+sets these values for its process. The client example contains only the optional
+`VITE_ANONYMITY_DELAY_MIN_MS` and `VITE_ANONYMITY_DELAY_MAX_MS` presentation delays.
 
 ---
 
@@ -179,12 +361,12 @@ npm run db:studio              # Open Prisma Studio (optional)
 2. Create database and user:
 
 ```sql
-CREATE USER evoting_user WITH PASSWORD 'evoting_secure_pass_2024';
-CREATE DATABASE evoting_db OWNER evoting_user;
+CREATE ROLE evoting_user LOGIN PASSWORD 'evoting_local_only';
+CREATE DATABASE evoting_demo_db OWNER evoting_user;
 ```
 
-3. Update `server/.env` with your connection string
-4. Run migrations and seed as above
+3. Use `evoting_demo_db` in `server/.env`; never point the local chain deploy/resync demo at the verified `evoting_db`.
+4. Run `npm run db:migrate:deploy` and `npm run db:seed`.
 
 ---
 
@@ -194,7 +376,7 @@ CREATE DATABASE evoting_db OWNER evoting_user;
 # Both server and client concurrently
 npm run dev
 
-# Server, client, face service, and local Hardhat node
+# Server, client, face service, and local Hardhat node (single command)
 npm run dev:all
 
 # Server only
@@ -206,7 +388,17 @@ npm run dev:client
 
 ### Local Blockchain
 
-The local API ledger is opt-in. Start the Hardhat node with `npm run dev:blockchain`, then run `npm run chain:deploy` from the repository root. Deployment identity is recorded in PostgreSQL; the ACTIVE `ChainDeployment` row is authoritative. Configure `BLOCKCHAIN_ENABLED=true`, `CHAIN_RPC_URL=http://127.0.0.1:8545`, `CHAIN_ID=31337`, `RELAYER_PRIVATE_KEY`, and `ANCHOR_MAX_BATCH_SIZE=50`. `CHAIN_CONTRACT_ADDRESS` is a first-run bootstrap only when no ACTIVE deployment exists. After `npm run chain:resync`, the running API reloads the new address from the database without an environment edit or restart. Resync and deploy refuse the verified `evoting_db`; use a separate disposable database and election for restart demos. Keep the development private key confined to the local Hardhat chain.
+The local API ledger is opt-in. The Quick Start uses `npm run dev:all` to start the API,
+client, face service, and Hardhat node together, then `npm run chain:deploy` in another
+terminal once the node is listening. Deployment identity is recorded in PostgreSQL; the
+ACTIVE `ChainDeployment` row is authoritative. Configure `BLOCKCHAIN_ENABLED=true`,
+`CHAIN_RPC_URL=http://127.0.0.1:8545`, `CHAIN_ID=31337`, `RELAYER_PRIVATE_KEY`, and
+`ANCHOR_MAX_BATCH_SIZE=50`. `CHAIN_CONTRACT_ADDRESS` is only a first-run bootstrap when no
+ACTIVE deployment exists. After `npm run chain:resync`, the running API reloads the new
+address from the database without an environment edit or restart. Deploy and resync refuse
+the verified `evoting_db`; use a separate disposable database and election for demos. The
+deterministic Hardhat development key is public, for this local chain only, and must never
+be used for real funds or production.
 
 ### Production Build
 
@@ -279,6 +471,7 @@ The test setup (`server/src/__tests__/setup.ts`) automatically configures the te
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | `GET` | `/api/health` | Health check with DB status |
+| `POST` | `/api/assistant/message` | — | Public FAQ/assistant response; request data is not logged |
 
 ---
 
@@ -409,6 +602,22 @@ npm run dev:all
 
 Camera access requires HTTPS or `localhost`. If the face service is unavailable, Node returns `503 FACE_SERVICE_UNAVAILABLE` and `/api/health` reports degraded face status.
 
+## Device-held receipts and public verification
+
+After casting, the browser offers a receipt containing the election title, device submission time, ballot reference (the encrypted ballot's full SHA-256 ciphertext hash), and its current anchoring/finalization status. The browser stores receipts only in `localStorage` under a user-and-election-specific key; the server does not retain a voter-to-ballot-reference mapping and cannot recover a lost receipt. The public verifier checks whether the referenced encrypted ballot was recorded and anchored and whether the election was finalized. A receipt does **not** reveal or prove the ballot's choice.
+
+## Help assistant (Phase 8)
+
+The floating assistant is available in public, voter, and admin layouts. Its FAQ source is [docs/USER_FLOWS.md](docs/USER_FLOWS.md), with structured entries in `server/src/assistant/faqData.ts`. The default `ASSISTANT_PROVIDER=local-faq` uses deterministic local phrase/keyword scoring and makes no external calls. If nothing matches, it lists the supported topics. The optional `dialogflow` provider uses the official Google Cloud Dialogflow ES client; it is enabled only with `ASSISTANT_PROVIDER=dialogflow` and all three server environment variables `DIALOGFLOW_PROJECT_ID`, `DIALOGFLOW_CLIENT_EMAIL`, and `DIALOGFLOW_PRIVATE_KEY`. If Dialogflow fails, the local FAQ answers instead. Credentials are never sent to the browser.
+
+The anonymous endpoint is mounted before cookie parsing, request logging, CSRF, and authentication. It applies a configurable in-memory per-IP limit, sets `Cache-Control: no-store`, rejects extra request fields, and does not log the request or caller IP. The browser sends only the typed message and a random session ID, with cookies omitted; nothing is persisted as assistant history. The server redacts email addresses, 64-hex receipt references, token-shaped values, and six-digit codes before either provider sees the message. Do not share receipt codes, OTPs, tokens, or personal details in chat.
+
+Export the FAQ as Dialogflow ES REST Intent resource JSON for import through the Dialogflow Intents API:
+
+```powershell
+npm run assistant:export-dialogflow -- --out .\dialogflow-intents.json
+```
+
 ---
 
 ## Roadmap
@@ -421,9 +630,9 @@ Camera access requires HTTPS or `localhost`. If the face service is unavailable,
 | 4 | OTP & Risk-Based Auth | ✅ Complete |
 | 5 | Voting & Anonymous Tokens | ✅ Complete |
 | 6 | Blockchain Integration | ✅ Complete (local opt-in) |
-| 7 | Receipts, Results and Analytics | 🔲 Planned |
-| 8 | Dialogflow Assistant | 🔲 Planned |
-| 9 | Full QA, Deployment & Demo | 🔲 Planned |
+| 7 | Device Receipts, Verified Results & Admin Dashboard | ✅ Implemented |
+| 8 | Help Assistant (local FAQ; optional Dialogflow) | ✅ Implemented |
+| 9 | Deployment | 🔲 Planned |
 
 ---
 

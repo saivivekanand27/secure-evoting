@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { useDocumentTitle } from '@/hooks/useDocumentTitle';
 import { useAuth } from '@/context/AuthContext';
 import api from '@/services/api';
@@ -24,6 +24,10 @@ interface DashboardData {
   riskDistribution24h: Record<string, number>;
   credentialsIssued: number;
   ballotsRecorded: number;
+  turnout: { ballots: number; eligible: number; percentage: number };
+  anchoredBallots: number;
+  pendingBallots: number;
+  chainConnected: boolean;
   talliesStored: number;
 }
 
@@ -58,7 +62,7 @@ export default function AdminDashboard() {
 
   if (!data) return null;
 
-  const stats = [
+  const stats: Array<{ label: string; value: ReactNode; icon: ReactNode; bgColor: string; borderColor: string }> = [
     {
       label: 'Total Registered Voters',
       value: data.totalVoters,
@@ -92,6 +96,7 @@ export default function AdminDashboard() {
     { label: 'Draft Elections', value: data.elections.draft, icon: <span className="text-primary-600">D</span>, bgColor: 'bg-slate-50', borderColor: 'border-slate-200' },
     { label: 'Scheduled Elections', value: data.elections.scheduled, icon: <span className="text-blue-600">S</span>, bgColor: 'bg-blue-50', borderColor: 'border-blue-200' },
     { label: 'Active Elections', value: data.elections.active, icon: <span className="text-green-600">A</span>, bgColor: 'bg-green-50', borderColor: 'border-green-200' },
+    { label: 'Closed Elections', value: data.elections.closed, icon: <span className="text-slate-600">C</span>, bgColor: 'bg-slate-50', borderColor: 'border-slate-200' },
     { label: 'Eligibility Assignments', value: data.totalEligibilityAssignments, icon: <span className="text-highlight-600">E</span>, bgColor: 'bg-highlight-50', borderColor: 'border-highlight-200' },
     { label: 'Face Enrolled', value: data.faceEnrolled, icon: <span className="text-accent-600">F</span>, bgColor: 'bg-accent-50', borderColor: 'border-accent-200' },
     { label: 'Enrollment Coverage (%)', value: Math.round(data.faceEnrollmentCoverage * 100), icon: <span className="text-primary-600">%</span>, bgColor: 'bg-primary-50', borderColor: 'border-primary-200' },
@@ -106,6 +111,10 @@ export default function AdminDashboard() {
     { label: 'Risk HIGH / 24h', value: data.riskDistribution24h?.HIGH ?? 0, icon: <span className="text-red-600">H</span>, bgColor: 'bg-red-50', borderColor: 'border-red-200' },
     { label: 'Voting Credentials Issued', value: data.credentialsIssued, icon: <span className="text-primary-600">C</span>, bgColor: 'bg-primary-50', borderColor: 'border-primary-200' },
     { label: 'Anonymous Ballots Recorded', value: data.ballotsRecorded, icon: <span className="text-accent-600">V</span>, bgColor: 'bg-accent-50', borderColor: 'border-accent-200' },
+    { label: 'Turnout', value: `${data.turnout.percentage.toFixed(1)}% (${data.turnout.ballots}/${data.turnout.eligible})`, icon: <span className="text-primary-600">%</span>, bgColor: 'bg-primary-50', borderColor: 'border-primary-200' },
+    { label: 'Anchored Ballots', value: data.anchoredBallots, icon: <span className="text-green-600">A</span>, bgColor: 'bg-green-50', borderColor: 'border-green-200' },
+    { label: 'Pending Anchoring', value: data.pendingBallots, icon: <span className="text-amber-600">P</span>, bgColor: 'bg-amber-50', borderColor: 'border-amber-200' },
+    { label: 'Blockchain Connection', value: data.chainConnected ? 'Connected' : 'Unavailable', icon: <span className={data.chainConnected ? 'text-green-600' : 'text-red-600'}>{data.chainConnected ? '✓' : '!'}</span>, bgColor: data.chainConnected ? 'bg-green-50' : 'bg-red-50', borderColor: data.chainConnected ? 'border-green-200' : 'border-red-200' },
     { label: 'Stored Tallies', value: data.talliesStored, icon: <span className="text-green-600">T</span>, bgColor: 'bg-green-50', borderColor: 'border-green-200' },
   );
 

@@ -5,6 +5,7 @@ import { auditListSchema, voterListSchema, voterStatusSchema } from '../validato
 import { getExtendedDashboard, listAuditLogs, listVoters, setVoterStatus } from '../services/adminPhase2.service.js';
 import { routeParam } from '../utils/params.js';
 import type { IClock } from '../lib/clock.js';
+import type { IBlockchainLedger } from '../blockchain/ledgerClient.js';
 
 export const listVotersHandler = asyncHandler(async (req: Request, res: Response) => {
   const input = voterListSchema.parse(req.query);
@@ -24,5 +25,8 @@ export const auditLogs = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const dashboard = asyncHandler(async (req: Request, res: Response) => {
-  sendSuccess(res, await getExtendedDashboard(req.app.locals.clock as IClock));
+  sendSuccess(res, await getExtendedDashboard(
+    req.app.locals.clock as IClock,
+    req.app.locals.blockchainLedger as IBlockchainLedger | null,
+  ));
 });

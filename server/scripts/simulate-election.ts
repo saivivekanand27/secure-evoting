@@ -15,6 +15,9 @@ import { getOrTallyElection } from '../src/services/votingTally.service.js';
 import { env } from '../src/config/env.js';
 import { createBlockchainLedger } from '../src/blockchain/ledgerClient.js';
 import { getElectionBlockchainView } from '../src/services/blockchainAnchor.service.js';
+import { processAnchorWorkerOnce } from '../src/services/anchorWorker.service.js';
+import { verifyPublicReceipt } from '../src/services/receipt.service.js';
+import { getPublishedVoterResults, publishElectionResults } from '../src/services/results.service.js';
 import type { IBlockchainLedger } from '../src/blockchain/ledgerClient.js';
 
 let chainNode: ReturnType<typeof spawn> | undefined;
@@ -156,6 +159,8 @@ async function main() {
   });
 
   const expected = new Map(candidates.map((candidate) => [candidate.id, 0]));
+  const ballotReferences: string[] = [];
+  let firstVoterId = '';
   let credentialsIssued = 0;
   let ballotsRecorded = 0;
   let duplicateAttempts = 0;
@@ -177,6 +182,7 @@ async function main() {
         passwordHash: 'not-used-in-simulation',
       },
     });
+    if (!firstVoterId) firstVoterId = voter.id;
     await prisma.electionVoter.create({
       data: { electionId: election.id, voterId: voter.id, addedById: admin.id },
     });
@@ -234,6 +240,7 @@ async function main() {
       candidateId: candidate.id,
       clock: systemClock,
     });
+    ballotReferences.push(cast.ballotReference);
     ballotsRecorded += 1;
     expected.set(candidate.id, (expected.get(candidate.id) ?? 0) + 1);
 
@@ -249,6 +256,18 @@ async function main() {
       if (error instanceof Error && 'code' in error && (error as { code?: string }).code === 'ALREADY_CAST') {
         duplicateAttempts += 1;
       }
+    }
+  }
+
+  if (ledger) {
+    const anchoring = await processAnchorWorkerOnce(
+      ledger,
+      env.ANCHOR_MAX_BATCH_SIZE,
+      systemClock,
+      'phase7-simulation-worker',
+    );
+    if (anchoring.processed !== ballotsRecorded) {
+      throw new Error(`Anchor worker processed ${anchoring.processed} ballots; expected ${ballotsRecorded}`);
     }
   }
 
@@ -296,8 +315,36 @@ async function main() {
   const participationCount = await prisma.electionParticipation.count({ where: { electionId: election.id } });
   if (participationCount !== credentialsIssued) throw new Error('Participation count mismatch');
 
+  let verifiedReceipts = 0;
+  let publishedResults = false;
+  if (ledger) {
+    for (const reference of ballotReferences) {
+      const verification = await verifyPublicReceipt(reference, ledger);
+      if (verification.status !== 'FINALIZED' || verification.checks.ciphertextMatches !== true ||
+        verification.checks.ballotHashMatches !== true) {
+        throw new Error(`Receipt verification failed for ballot reference ${reference}`);
+      }
+      verifiedReceipts += 1;
+    }
+    if (verifiedReceipts !== ballotsRecorded) {
+      throw new Error(`Verified ${verifiedReceipts} receipts; expected ${ballotsRecorded}`);
+    }
+    await publishElectionResults(election.id, admin.id, ledger, systemClock);
+    const publicResults = await getPublishedVoterResults(election.id, firstVoterId);
+    for (const [candidateId, count] of expected) {
+      const publishedCount = publicResults.candidates.find((candidate) => candidate.candidateId === candidateId)?.count;
+      if (publishedCount !== count) throw new Error('Published candidate result differs from the simulated count');
+    }
+    if (publicResults.totalValidBallots !== ballotsRecorded ||
+      publicResults.turnout.ballots !== ballotsRecorded ||
+      publicResults.turnout.eligible !== voterCount) {
+      throw new Error('Published results totals do not match simulation expectations');
+    }
+    publishedResults = true;
+  }
+
   process.stdout.write(
-    `Phase 5 simulation passed: voters=${voterCount} credentialsIssued=${credentialsIssued} ballotsRecorded=${ballotsRecorded} duplicateAttempts=${duplicateAttempts} tamperCheck=${tamperCheck} chain=${ledger ? 'enabled' : 'disabled'} tally=${JSON.stringify(tally.results)}\n`,
+    `Phase 7 simulation passed: voters=${voterCount} credentialsIssued=${credentialsIssued} ballotsRecorded=${ballotsRecorded} duplicateAttempts=${duplicateAttempts} tamperCheck=${tamperCheck} verifiedReceipts=${verifiedReceipts} resultsPublished=${publishedResults} chain=${ledger ? 'enabled' : 'disabled'} tally=${JSON.stringify(tally.results)}\n`,
   );
   await stopChainNode();
   await prisma.$disconnect();
@@ -307,6 +354,6 @@ main().catch(async (error: unknown) => {
   await stopChainNode();
   await prisma.$disconnect();
   const message = error instanceof Error ? error.message : 'Unknown simulation error';
-  process.stderr.write(`Phase 5 simulation failed: ${message}\n`);
+  process.stderr.write(`Phase 7 simulation failed: ${message}\n`);
   process.exitCode = 1;
 });

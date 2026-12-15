@@ -63,6 +63,10 @@ class MemoryLedger implements IBlockchainLedger {
     return this.records.map((record) => ({ ...record, ciphertext: Buffer.from(record.ciphertext) }));
   }
 
+  async getFinalizationTransactionHash() {
+    return this.state.finalized ? `0x${'f'.repeat(64)}` : null;
+  }
+
   async recordBallots(electionId: string, startIndex: number, ballots: LedgerBallot[]): Promise<string> {
     expect(startIndex).toBe(this.records.length);
     this.batches.push(ballots.length);

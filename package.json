@@ -35,6 +35,7 @@
     "chain:deploy": "cd blockchain && npm run compile && cd ../server && npm run chain:deploy",
     "chain:resync": "cd blockchain && npm run compile && cd ../server && npm run chain:resync",
     "chain:tamper": "cd server && npm run chain:tamper --",
+    "assistant:export-dialogflow": "cd server && npm run assistant:export-dialogflow --",
     "db:generate": "cd server && npx prisma generate"
   },
   "devDependencies": {

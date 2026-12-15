@@ -45,6 +45,11 @@ export default function ElectionDetail() {
             Vote
           </Button>
         )}
+        {election.resultsPublished && (
+          <Button variant="secondary" onClick={() => navigate(`/voter/elections/${id}/results`)}>
+            View published results
+          </Button>
+        )}
         <p className="text-sm text-slate-500" role="status" aria-live="polite">{voteStatus}</p>
       </div>
       <Card padding="lg"><p className="text-sm text-slate-600">{election.description || 'No description provided.'}</p><div className="mt-5 grid gap-4 sm:grid-cols-2"><div><p className="text-xs uppercase text-slate-400">Starts</p><p className="mt-1 text-sm font-medium">{new Date(election.startTime).toLocaleString()} ({Intl.DateTimeFormat().resolvedOptions().timeZone})</p></div><div><p className="text-xs uppercase text-slate-400">Ends</p><p className="mt-1 text-sm font-medium">{new Date(election.endTime).toLocaleString()} ({Intl.DateTimeFormat().resolvedOptions().timeZone})</p></div></div></Card>

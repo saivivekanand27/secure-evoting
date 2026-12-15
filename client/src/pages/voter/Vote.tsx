@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Alert } from '@/components/ui/Alert';
@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/Card';
 import { Modal } from '@/components/ui/Modal';
 import { useAuth } from '@/context/AuthContext';
 import { votingApi } from '@/services/voting';
+import { saveDeviceReceipt, updateDeviceReceiptStatus } from '@/lib/receipts';
 
 type Step = 'preconditions' | 'candidate' | 'review' | 'submitting' | 'confirmed';
 
@@ -25,8 +26,23 @@ export default function Vote() {
   const [progress, setProgress] = useState('');
   const [error, setError] = useState('');
   const [ballotReference, setBallotReference] = useState('');
+  const [deviceSubmittedAt, setDeviceSubmittedAt] = useState('');
+  const [receiptStorageError, setReceiptStorageError] = useState('');
+  const [copyError, setCopyError] = useState('');
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const query = useQuery({ queryKey: ['ballot-info', id], queryFn: () => votingApi.ballotInfo(id) });
+  const receiptQuery = useQuery({
+    queryKey: ['receipt-verification', ballotReference],
+    queryFn: () => votingApi.verifyReceipt(ballotReference),
+    enabled: step === 'confirmed' && Boolean(ballotReference),
+    refetchInterval: 10_000,
+    retry: false,
+  });
+  useEffect(() => {
+    if (user && receiptQuery.data && receiptQuery.data.status !== 'MISMATCH') {
+      updateDeviceReceiptStatus(user.id, id, receiptQuery.data.status);
+    }
+  }, [id, receiptQuery.data, user]);
   const selectedCandidate = useMemo(
     () => query.data?.candidates.find((candidate) => candidate.id === candidateId),
     [candidateId, query.data],
@@ -81,14 +97,43 @@ export default function Vote() {
         candidateId: selectedCandidate.id,
       });
       if (cast.success) {
+        const submittedAt = new Date().toISOString();
         setBallotReference(cast.data.ballotReference);
+        setDeviceSubmittedAt(submittedAt);
         cryptoModule.removeVotingCredential(user.id, id);
+        try {
+          saveDeviceReceipt(user.id, {
+            electionId: id,
+            electionTitle: info.title,
+            ballotReference: cast.data.ballotReference,
+            deviceSubmittedAt: submittedAt,
+            status: 'PENDING_ANCHOR',
+          });
+          setReceiptStorageError('');
+        } catch {
+          setReceiptStorageError('This browser could not save the receipt automatically. Download or print it now; the server cannot recover it for you.');
+        }
         setStep('confirmed');
         return;
       }
       if (cast.error.code === 'ALREADY_CAST') {
         const details = cast.error.details as { ballotReference?: string } | undefined;
-        if (details?.ballotReference) setBallotReference(details.ballotReference);
+        if (details?.ballotReference) {
+          const submittedAt = new Date().toISOString();
+          setBallotReference(details.ballotReference);
+          setDeviceSubmittedAt(submittedAt);
+          try {
+            saveDeviceReceipt(user.id, {
+              electionId: id,
+              electionTitle: info.title,
+              ballotReference: details.ballotReference,
+              deviceSubmittedAt: submittedAt,
+              status: 'PENDING_ANCHOR',
+            });
+          } catch {
+            setReceiptStorageError('This browser could not save the receipt automatically. Download or print it now; the server cannot recover it for you.');
+          }
+        }
         cryptoModule.removeVotingCredential(user.id, id);
         setError('This ballot was already recorded.');
         setStep('confirmed');
@@ -171,15 +216,48 @@ export default function Vote() {
 
       {step === 'confirmed' && (
         <Card padding="lg" className="space-y-4">
-          <h2 className="text-lg font-semibold text-slate-900">{ballotReference ? 'Ballot recorded' : 'Submission status'}</h2>
+          <h2 className="text-lg font-semibold text-slate-900">{ballotReference ? 'Your ballot receipt' : 'Submission status'}</h2>
           {ballotReference && (
-            <div>
-              <p className="text-sm text-slate-600">Ballot reference</p>
+            <>
+              <p className="text-sm font-medium text-slate-700">{info.title}</p>
+              <p className="text-sm text-slate-600">Ballot reference (full ciphertext hash)</p>
               <code className="block break-all rounded bg-slate-100 p-3 text-xs">{ballotReference}</code>
-              <Button variant="secondary" size="sm" className="mt-3" onClick={() => void navigator.clipboard.writeText(ballotReference)}>Copy reference</Button>
-            </div>
+              <p className="text-sm text-slate-600">Device submission time: {new Date(deviceSubmittedAt).toLocaleString()}</p>
+              <p role="status" aria-live="polite" className="text-sm font-semibold text-slate-800">
+                Status: {receiptQuery.data?.status ?? 'PENDING_ANCHOR'}
+                {receiptQuery.isError && ' (live status temporarily unavailable)'}
+              </p>
+              <p className="text-sm font-medium text-amber-800">Save this receipt now. It is held on this device only; the server cannot recover it.</p>
+              {receiptStorageError && <Alert variant="warning">{receiptStorageError}</Alert>}
+              <div className="flex flex-wrap gap-2 print:hidden">
+                <Button variant="secondary" size="sm" onClick={() => {
+                  const file = new Blob([JSON.stringify({
+                    ballotReference,
+                    electionTitle: info.title,
+                    deviceSubmittedAt,
+                    status: receiptQuery.data?.status ?? 'PENDING_ANCHOR',
+                  }, null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(file);
+                  const link = document.createElement('a');
+                  link.href = url;
+                  link.download = `evote-receipt-${id}.json`;
+                  link.click();
+                  URL.revokeObjectURL(url);
+                }}>Download receipt (JSON)</Button>
+                <Button variant="secondary" size="sm" onClick={() => window.print()}>Print receipt</Button>
+                <Button variant="secondary" size="sm" onClick={() => {
+                  if (!navigator.clipboard) {
+                    setCopyError('Clipboard access failed. Select and copy the reference above.');
+                    return;
+                  }
+                  void navigator.clipboard.writeText(ballotReference)
+                    .then(() => setCopyError(''))
+                    .catch(() => setCopyError('Clipboard access failed. Select and copy the reference above.'));
+                }}>Copy reference</Button>
+              </div>
+              {copyError && <p role="alert" className="text-sm text-red-700">{copyError}</p>}
+            </>
           )}
-          <p className="text-sm text-slate-600">Receipt verification and blockchain recording are not available in this phase.</p>
           <Button variant="secondary" onClick={() => navigate('/voter/elections')}>Return to elections</Button>
         </Card>
       )}
